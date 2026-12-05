@@ -73,7 +73,8 @@ git add -A && git commit -m "..." && git push
 | 악기(신스) | `createVoices` `buildSynth` `disposeSynth` `applyParamsLive` `applySoundToTracks` `triggerTrack` `preview` `setTrackVolume` `setTrackReverb` | 트랙에 맞는 Tone 노드 생성·해제, 한 스텝 울리기. 커스텀 신스는 **필터/이펙트/모듈레이션 내장**(아래 소리 모델) |
 | 드럼 | `makeNoiseBurst` `makeKickBuffer` | 킥·스네어·하이햇 **셋 다 타격마다 새 `ToneBufferSource` 원샷(폴리포닉)** |
 | 반칸 재생 | `HALF_STEP` `playCellsAt` | 반칸(32분음표) 노트는 `grid`를 `time`, `half`를 `time+32n`에 울린다 |
-| 트랙 만들기/추가 | `makeTrackObj` `addTrack` `removeTrack`(삭제 확인) `moveTrack` `startTrackRename` `resizeAll` | 트랙 생성/삭제/순서/이름, 곡 길이·박자 변경 시 격자 리사이즈 |
+| 트랙 만들기/추가 | `makeTrackObj` `addTrack` `duplicateTrack` `removeTrack` `moveTrack` `startTrackRename` `resizeAll` · `TRACK_COLORS` `leastUsedTrackColor` `trackColor` · `soloActive` `trackSilenced` | 트랙 생성/복제/삭제/순서/이름, 곡 길이·박자 변경 시 격자 리사이즈. **트랙 색**(8색, `track.color` 인덱스 → 렌더 때 트랙 요소에 `--on`/`--on-drum`/`--track-color`). **솔로**(`track.solo`, 저장 안 함): 하나라도 켜지면 솔로 트랙만 재생(`triggerTrack`이 `trackSilenced`로 거름, WAV는 전체 믹스) |
+| 팝업 메뉴 | `openPopMenu` `closePopMenu` | 트랙 `⋯` 메뉴 등 작은 메뉴(고정 위치, 바깥 누름·Esc·리사이즈·페이지 스크롤이면 닫힘). items=`[{label,action,disabled?,danger?} \| "-"]` |
 | 고스트 노트 | `ghostOn` `scheduleGhosts` `refreshGhosts` | 컨트롤 바 `👻 고스트`. **다른 멜로디 트랙의 음을 칸 가운데 옅은 보라 띠(`.cell.ghost`)로** 겹쳐 보임(드럼은 대상·출처 모두 제외). 칸별 '음 있는 멜로디 트랙 수'를 한 번 세고 (전체−자기)>0이면 고스트. `render` 끝·`markDirty`에서 rAF로 묶어 갱신, **바뀐 칸만** class 수정(`t._ghost` Set, 칸 요소가 새것이면 처음부터). CSS는 `background-image`로만 그려 조성·재생열 색(`background` 단축)과 공존. 뷰 설정이라 `localStorage`(`musik-maker.ghost`), 잠금과 무관 |
 | 화면 그리기 | `render` `renderTrack` `enableDragScroll` `enableCellTap` `noteAt` | 트랙 DOM. 헤더+격자. 탭=노트 찍기, 라벨 클릭=그 음 미리듣기 |
 | 편집 모드 | `editMode` `setEditMode` (`body.locked`) | **시작은 잠금.** `✏️ 편집`을 켜야 노트·트랙 수정 가능(실수 편집 방지). 재생·스크롤·공유·저장·음소거는 잠금에도 허용 |
@@ -164,6 +165,7 @@ git add -A && git commit -m "..." && git push
   type: "melody" | "drums",   // instrument로 파생
   instrument: "piano"|"synth"|"pluck"|"bass"|"guitar"|"wind" | "snd:<id>" | null(드럼),
   name, muted, collapsed,     // collapsed=헤더만
+  color,                      // 트랙 색(TRACK_COLORS 인덱스, 보기용). 공유 코덱엔 없음 → 받는 쪽은 순서대로 배정
   volume, reverb,             // 트랙 볼륨(dB)·잔향(bool)
   grid: boolean[rows][steps], // rows: 멜로디=37(C6~C3 반음), 드럼=3. steps=bars*barCells()
   half: boolean[rows][steps], // 반칸(32분음표) 노트: 칸 c의 중간에 시작
@@ -171,8 +173,8 @@ git add -A && git commit -m "..." && git push
 ```
 - 기본 악기: 피아노·신스·플럭·베이스=`PolySynth(Tone.Synth)`, 기타·클라리넷=`PolySynth(Tone.FMSynth)`. 커스텀 신스=`PolySynth(Tone.MonoSynth)`+이펙트 체인.
 - **사운드는 트랙 헤더 드롭다운 하나로** 고른다(기본 악기 + 내 소리들 + `🎹 소리 만들기·편집…` + 드럼). 드럼↔멜로디처럼 줄 의미가 달라지는 전환은 격자를 새로 시작.
-- 헤더: 접기 · 이름/✎이름변경 · ▲▼순서 · 사운드 드롭다운 · (커스텀이면)🎹음색 · 🔊볼륨 · 잔향 · **✥선택이동** · 음소거 · 삭제(확인).
-- 런타임 트랙 객체엔 `id·synth·cellEls·_hscroll` 등이 붙지만 **직렬화엔 안 넣는다**(`serialize`가 골라 담음).
+- 헤더(GarageBand·BandLab식으로 정리): 접기 · 이름(트랙 색, **더블클릭=이름 변경**) · 사운드 드롭다운 · (커스텀이면)🎹음색 · 🔊볼륨(**더블클릭=0dB**) · 🔇음소거 · 🎧솔로 · 잔향 · **✥선택이동** · **`⋯` 메뉴**(이름 변경·위/아래로·트랙 복제·색 바꾸기·삭제). 🔇·🎧는 잠금 중에도 동작.
+- 런타임 트랙 객체엔 `id·synth·cellEls·_hscroll·solo·_ghost` 등이 붙지만 **직렬화엔 안 넣는다**(`serialize`가 골라 담음).
 
 ---
 

@@ -443,7 +443,7 @@ function playCellsAt(track, gridArr, col, time) {
 }
 const HALF_STEP = () => Tone.Time("32n").toSeconds(); // 반칸 = 한 칸(16분음표)의 절반(32분음표)
 function triggerTrack(track, col, time) {
-  if (track.muted) return;
+  if (trackSilenced(track)) return; // 음소거, 또는 다른 트랙이 솔로 중
   playCellsAt(track, track.grid, col, time);
   if (track.half) playCellsAt(track, track.half, col, time + HALF_STEP()); // 반칸 노트는 32분음표 뒤에
 }
@@ -485,6 +485,10 @@ function makeTrackObj(type, data) {
     type,
     instrument,
     name: data?.name ?? ("트랙 " + trackSeq),
+    // 트랙 색(TRACK_COLORS 인덱스). 옛 곡엔 없으므로 '지금까지 만든 트랙 수'로 순서대로 배정(불러오기 순서 = 위치).
+    color: Number.isInteger(data?.color) ? ((data.color % TRACK_COLORS.length) + TRACK_COLORS.length) % TRACK_COLORS.length
+      : (data ? tracks.length % TRACK_COLORS.length : leastUsedTrackColor()),
+    solo: false,         // 솔로(이 트랙만 듣기) — 듣기용 임시 상태라 저장하지 않는다
     muted: data?.muted ?? false,
     collapsed: data?.collapsed ?? false,
     volume: data?.volume ?? 0,
@@ -515,11 +519,40 @@ function makeTrackObj(type, data) {
   return track;
 }
 
+// ── 트랙 색 — GarageBand·FL·BandLab처럼 트랙마다 다른 색(헤더 왼쪽 띠 + 노트 색)으로 한눈에 구분 ──
+// 어두운 배경에서 서로 잘 갈리는 8색. 고스트(옅은 보라)와 헷갈리지 않게 보라 계열은 뺐다.
+const TRACK_COLORS = ["#6ea8fe", "#f472b6", "#34d399", "#fbbf24", "#22d3ee", "#fb923c", "#f87171", "#a3e635"];
+function leastUsedTrackColor() { // 새 트랙: 지금 가장 적게 쓰인 색(같으면 앞 순서)
+  const used = TRACK_COLORS.map((_, i) => tracks.filter((t) => t.color === i).length);
+  return used.indexOf(Math.min(...used));
+}
+const trackColor = (t) => TRACK_COLORS[(t.color ?? 0) % TRACK_COLORS.length];
+
 function addTrack(type) {
   tracks.push(makeTrackObj(type));
   render();
   markDirty();
 }
+
+// 트랙 복제(GarageBand·BandLab의 'Duplicate Track') — 같은 소리·음으로 바로 아래에. 변주를 만들 때 처음부터 다시 찍지 않게.
+function duplicateTrack(track) {
+  const i = tracks.indexOf(track);
+  if (i < 0) return;
+  const copy = makeTrackObj(track.type, {
+    instrument: track.instrument, name: track.name + " 복사", muted: track.muted, collapsed: false,
+    volume: track.volume, reverb: track.reverb, color: leastUsedTrackColor(),
+    grid: track.grid.map((row) => row.slice()), half: (track.half || []).map((row) => row.slice()),
+  });
+  copy._scrollTop = track._scrollTop; copy._scrollLeft = track._scrollLeft; // 보던 위치 그대로
+  tracks.splice(i + 1, 0, copy);
+  render();
+  markDirty();
+  showToast(`"${track.name}" 트랙을 복제했습니다`);
+}
+
+// 솔로: 하나라도 켜지면 솔로인 트랙만 들린다(재생·미리듣기 확인용). 저장·WAV 내보내기엔 영향 없음(전체 믹스).
+const soloActive = () => tracks.some((t) => t.solo);
+const trackSilenced = (t) => t.muted || (soloActive() && !t.solo);
 
 function removeTrack(id) {
   const i = tracks.findIndex((t) => t.id === id);
@@ -547,7 +580,7 @@ function startTrackRename(head, nameSpan, renBtn, track) {
   input.className = "t-rename";
   input.value = track.name;
   nameSpan.replaceWith(input);
-  renBtn.style.display = "none";
+  if (renBtn) renBtn.style.display = "none";
   input.focus(); input.select();
   const commit = () => { track.name = input.value.trim() || track.name; render(); markDirty(); };
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") commit(); else if (e.key === "Escape") render(); });
@@ -582,6 +615,45 @@ function clearTracks() {
 //  화면 그리기
 // ══════════════════════════════════════════════════════════════
 const tracksEl = document.getElementById("tracks");
+
+// ── 작은 팝업 메뉴(트랙 ⋯ 메뉴 등) — 버튼 아래(공간 없으면 위)에 화면 고정 위치로 띄운다 ──
+// items: [{ label, action, disabled?, danger? } | "-"(구분선)]. 같은 버튼을 다시 누르면 닫힌다.
+let popMenuEl = null;
+function closePopMenu() { if (popMenuEl) { popMenuEl.remove(); popMenuEl = null; } }
+function openPopMenu(anchor, items) {
+  const sameAnchor = popMenuEl && popMenuEl._anchor === anchor;
+  closePopMenu();
+  if (sameAnchor) return;
+  const m = document.createElement("div");
+  m.className = "popmenu";
+  m.setAttribute("role", "menu");
+  m._anchor = anchor;
+  for (const it of items) {
+    if (it === "-") { m.appendChild(Object.assign(document.createElement("div"), { className: "popmenu-sep" })); continue; }
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = it.label; b.disabled = !!it.disabled;
+    b.setAttribute("role", "menuitem");
+    if (it.danger) b.classList.add("danger");
+    b.addEventListener("click", () => { closePopMenu(); it.action(); });
+    m.appendChild(b);
+  }
+  document.body.appendChild(m);
+  const r = anchor.getBoundingClientRect();
+  const left = Math.min(window.innerWidth - m.offsetWidth - 8, Math.max(8, r.right - m.offsetWidth));
+  let top = r.bottom + 4;
+  if (top + m.offsetHeight > window.innerHeight - 8) top = Math.max(8, r.top - m.offsetHeight - 4);
+  m.style.left = left + "px"; m.style.top = top + "px";
+  popMenuEl = m;
+  const first = m.querySelector("button:not(:disabled)");
+  if (first) first.focus({ preventScroll: true });
+}
+// 메뉴 밖을 누르거나, Esc, 창 크기 변경·페이지 스크롤이면 닫는다(고정 위치라 버튼과 어긋나므로).
+document.addEventListener("pointerdown", (e) => {
+  if (popMenuEl && !popMenuEl.contains(e.target) && !popMenuEl._anchor.contains(e.target)) closePopMenu();
+}, true);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePopMenu(); });
+window.addEventListener("resize", closePopMenu);
+window.addEventListener("scroll", closePopMenu);
 
 // ── 고스트 노트: 다른 멜로디 트랙의 음을 흐리게 겹쳐 보여 준다(FL Studio 'Ghost notes') ──
 // 멜로디·베이스·화음이 서로 어떻게 맞물리는지, 트랙을 오가며 눈으로 맞추지 않고 바로 보면서 찍게 하려고.
@@ -646,8 +718,15 @@ function renderTrack(track) {
   const rows = track.type === "drums" ? DRUM_ROWS : MELODY_NOTES;
   const collapsed = !!track.collapsed;
   const wrap = document.createElement("section");
-  wrap.className = "track" + (track.muted ? " muted" : "") + (collapsed ? " collapsed" : "");
+  wrap.className = "track" + (trackSilenced(track) ? " muted" : "") + (track.solo ? " soloed" : "") + (collapsed ? " collapsed" : "");
+  // 트랙 색: 헤더 왼쪽 띠·노트·반칸 노트가 이 변수를 쓴다(드럼도 같은 색)
+  const tcol = trackColor(track);
+  wrap.style.setProperty("--track-color", tcol);
+  wrap.style.setProperty("--on", tcol);
+  wrap.style.setProperty("--on-drum", tcol);
 
+  // 헤더: 자주 쓰는 것(사운드·볼륨·음소거·솔로·잔향·선택이동)만 두고, 드문 것(이름·순서·복제·색·삭제)은 ⋯ 메뉴로
+  // (GarageBand·BandLab의 트랙 헤더 방식 — 버튼이 많아 두세 줄로 접히던 것을 한 줄에 가깝게).
   const head = document.createElement("div");
   head.className = "track-head";
 
@@ -659,36 +738,21 @@ function renderTrack(track) {
   toggle.addEventListener("click", () => { track.collapsed = !track.collapsed; render(); markDirty(); });
   head.appendChild(toggle);
 
-  // 이름 + 이름 변경(✎)
+  // 이름 — 더블클릭하면 이름 변경(⋯ 메뉴에도 있음)
   const nameSpan = document.createElement("span");
   nameSpan.className = "name";
   nameSpan.textContent = track.name;
+  nameSpan.title = "더블클릭해서 이름 변경";
+  nameSpan.addEventListener("dblclick", () => { if (!editMode) { hintLocked(); return; } startTrackRename(head, nameSpan, null, track); });
   head.appendChild(nameSpan);
-  if (!collapsed) {
-    const renBtn = document.createElement("button");
-    renBtn.className = "t-icon"; renBtn.textContent = "✎"; renBtn.title = "이름 변경";
-    renBtn.addEventListener("click", () => startTrackRename(head, nameSpan, renBtn, track));
-    head.appendChild(renBtn);
-  }
-
-  // 순서 이동(▲▼)
-  const idx = tracks.indexOf(track);
-  const up = document.createElement("button");
-  up.className = "t-icon"; up.textContent = "▲"; up.title = "위로";
-  up.disabled = idx <= 0;
-  up.addEventListener("click", () => moveTrack(track, -1));
-  const down = document.createElement("button");
-  down.className = "t-icon"; down.textContent = "▼"; down.title = "아래로";
-  down.disabled = idx >= tracks.length - 1;
-  down.addEventListener("click", () => moveTrack(track, 1));
-  head.appendChild(up);
-  head.appendChild(down);
 
   head.appendChild(Object.assign(document.createElement("span"), { className: "spacer" }));
 
   // 사운드(악기) 선택 — 모든 트랙 공통. 기본 악기 + 내가 만든 소리 + 드럼.
   // 드럼↔멜로디는 격자 줄 구성이 달라서 바꾸면 그 트랙의 격자는 새로 시작된다.
   const sel = document.createElement("select");
+  sel.className = "t-sound";
+  sel.title = "이 트랙의 소리(악기)";
   const curVal = track.type === "drums" ? "drums" : track.instrument;
   const addOpt = (val, lbl) => {
     const o = document.createElement("option");
@@ -731,7 +795,7 @@ function renderTrack(track) {
   const fmtDb = (v) => (v > 0 ? "+" : "") + Math.round(v) + "dB";
   const volWrap = document.createElement("div");
   volWrap.className = "t-vol";
-  volWrap.title = "트랙 소리 크기";
+  volWrap.title = "트랙 소리 크기 (더블클릭하면 0dB)";
   const volIn = document.createElement("input");
   volIn.type = "range"; volIn.min = -30; volIn.max = 6; volIn.step = 1;
   volIn.value = track.volume ?? 0;
@@ -739,28 +803,37 @@ function renderTrack(track) {
   volVal.className = "t-vol-val";
   volVal.textContent = fmtDb(track.volume ?? 0);
   volIn.addEventListener("input", () => { setTrackVolume(track, Number(volIn.value)); volVal.textContent = fmtDb(volIn.value); markDirty(); });
-  const volReset = document.createElement("button");
-  volReset.className = "t-icon"; volReset.textContent = "↺"; volReset.title = "볼륨 초기화 (0dB)";
-  volReset.addEventListener("click", () => { volIn.value = 0; setTrackVolume(track, 0); volVal.textContent = fmtDb(0); markDirty(); });
+  // 초기화 버튼 대신 DAW 관례대로 더블클릭 = 0dB(헤더 폭 절약)
+  volIn.addEventListener("dblclick", () => { volIn.value = 0; setTrackVolume(track, 0); volVal.textContent = fmtDb(0); markDirty(); });
   volWrap.appendChild(Object.assign(document.createElement("span"), { className: "t-vol-ico", textContent: "🔊" }));
   volWrap.appendChild(volIn);
   volWrap.appendChild(volVal);
-  volWrap.appendChild(volReset);
   head.appendChild(volWrap);
 
+  // 음소거·솔로 — 편집 잠금 상태에서도 쓸 수 있다(듣기/믹싱 컨트롤). 아이콘은 GarageBand와 같은 스피커·헤드폰.
   const muteBtn = document.createElement("button");
-  muteBtn.className = "t-mute"; // 음소거는 편집 잠금 상태에서도 쓸 수 있게(재생/믹싱 컨트롤)
-  muteBtn.textContent = track.muted ? "음소거 해제" : "음소거";
+  muteBtn.className = "t-mute" + (track.muted ? " active" : "");
+  muteBtn.textContent = "🔇";
+  muteBtn.title = track.muted ? "음소거 해제" : "음소거";
+  muteBtn.setAttribute("aria-pressed", String(!!track.muted));
   muteBtn.addEventListener("click", () => { track.muted = !track.muted; render(); markDirty(); });
   head.appendChild(muteBtn);
+
+  const soloBtn = document.createElement("button");
+  soloBtn.className = "t-solo" + (track.solo ? " active" : "");
+  soloBtn.textContent = "🎧";
+  soloBtn.title = track.solo ? "솔로 해제" : "솔로 — 이 트랙만 듣기(여러 트랙 가능, 저장 안 됨)";
+  soloBtn.setAttribute("aria-pressed", String(!!track.solo));
+  soloBtn.addEventListener("click", () => { track.solo = !track.solo; render(); }); // 듣기 상태라 저장·실행취소 대상 아님
+  head.appendChild(soloBtn);
 
   // 트랙 잔향(리버브) 토글 — 켜면 소리에 꼬리가 붙어 더 오래 울린다. 재생성 없이 라이브 적용.
   const revBtn = document.createElement("button");
   const setRevLabel = () => {
     revBtn.textContent = track.reverb ? "잔향 ●" : "잔향 ○";
-    revBtn.style.background = track.reverb ? "#3b6ef0" : "";
-    revBtn.style.color = track.reverb ? "#fff" : "";
+    revBtn.classList.toggle("active", !!track.reverb);
   };
+  revBtn.className = "t-rev";
   setRevLabel();
   revBtn.title = "이 트랙에 잔향(리버브)을 켜고 끕니다";
   revBtn.addEventListener("click", () => { setTrackReverb(track, !track.reverb); setRevLabel(); markDirty(); });
@@ -779,12 +852,25 @@ function renderTrack(track) {
       else if (!moveMode) enterMoveMode(track);
     });
     head.appendChild(moveTBtn);
-
-    const delBtn = document.createElement("button");
-    delBtn.textContent = "삭제";
-    delBtn.addEventListener("click", () => { if (confirm("정말 트랙을 제거하시겠습니까?")) removeTrack(track.id); });
-    head.appendChild(delBtn);
   }
+
+  // ⋯ 트랙 메뉴: 이름 변경·순서·복제·색·삭제(드물게 쓰는 것)
+  const idx = tracks.indexOf(track);
+  const moreBtn = document.createElement("button");
+  moreBtn.className = "t-icon t-more";
+  moreBtn.textContent = "⋯";
+  moreBtn.title = "트랙 메뉴 (이름 변경·순서·복제·색·삭제)";
+  moreBtn.setAttribute("aria-haspopup", "menu");
+  moreBtn.addEventListener("click", () => openPopMenu(moreBtn, [
+    { label: "✎ 이름 변경", action: () => startTrackRename(head, nameSpan, null, track) },
+    { label: "▲ 위로", disabled: idx <= 0, action: () => moveTrack(track, -1) },
+    { label: "▼ 아래로", disabled: idx >= tracks.length - 1, action: () => moveTrack(track, 1) },
+    { label: "⧉ 트랙 복제", action: () => duplicateTrack(track) },
+    { label: "🎨 색 바꾸기", action: () => { track.color = ((track.color ?? 0) + 1) % TRACK_COLORS.length; render(); markDirty(); } },
+    "-",
+    { label: "🗑 트랙 삭제", danger: true, action: () => { if (confirm(`"${track.name}" 트랙을 삭제할까요?\n(실행 취소 ↶로 되돌릴 수 있어요)`)) removeTrack(track.id); } },
+  ]));
+  head.appendChild(moreBtn);
 
   wrap.appendChild(head);
 
@@ -1647,6 +1733,7 @@ function serialize() {
       name: t.name,
       muted: t.muted,
       collapsed: !!t.collapsed,
+      color: t.color ?? 0,      // 트랙 색(보기용) — 공유 링크엔 안 담김(받는 쪽은 순서대로 배정)
       volume: t.volume ?? 0,
       reverb: !!t.reverb,
       grid: t.grid.map((row) => row.slice()),
@@ -1849,6 +1936,7 @@ function historyApply(fromSnap, toSnap) {
       const td = d.tracks[i];
       t.grid = td.grid; t.half = td.half;
       t.name = td.name; t.muted = !!td.muted; t.collapsed = !!td.collapsed;
+      if (Number.isInteger(td.color)) t.color = td.color;
       setTrackVolume(t, td.volume ?? 0);
     });
     setBpm(d.bpm || 120, { silent: true });
@@ -1857,15 +1945,17 @@ function historyApply(fromSnap, toSnap) {
     updateScaleUI();
     render();
   } else {
-    const keep = tracks.map((t) => [t._scrollTop, t._scrollLeft]);
+    const keep = tracks.map((t) => [t._scrollTop, t._scrollLeft, t.solo]);
     const ph = playheadStep;
     d.zoom = zoomIdx; d.zoomV = zoomHIdx;
     deserialize(d);
     tracks.forEach((t, i) => {
       if (!keep[i]) return;
       [t._scrollTop, t._scrollLeft] = keep[i];
+      t.solo = !!keep[i][2]; // 솔로(듣기 상태)는 되돌리기와 무관하게 유지
       if (t._hscroll) { if (keep[i][0] != null) t._hscroll.scrollTop = keep[i][0]; if (keep[i][1] != null) t._hscroll.scrollLeft = keep[i][1]; }
     });
+    if (soloActive()) render(); // 되살린 솔로 표시(다른 트랙 흐리게)를 반영
     playheadStep = Math.min(ph, steps - 1); updateTimeline(); updateTransportButtons();
   }
   dirty = true; updateSaveButton(); // 되돌린 결과도 '저장 안 된 변경'(저장본과 같아졌더라도 안전하게 저장 유도)

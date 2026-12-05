@@ -73,7 +73,7 @@ body.locked .controls label,
 body.locked #addTrack,
 body.locked .bar-ctl,
 body.locked .track-head select,
-body.locked .track-head button:not(.t-collapse):not(.t-mute),
+body.locked .track-head button:not(.t-collapse):not(.t-mute):not(.t-solo),
 body.locked .track-head .t-vol input,
 body.locked #moveBar {
   pointer-events: none;
@@ -363,7 +363,11 @@ button.primary { background: var(--accent); color: #0b1020; font-weight: 600; bo
   padding: 10px 12px;
   min-width: 0;   /* flex 항목이 내용(격자) 크기만큼 커지지 않게 → hscroll이 실제로 넘쳐 스크롤됨 */
 }
-.track.muted { opacity: .5; }
+/* 트랙 색 띠(GarageBand·BandLab식) — --track-color는 renderTrack이 트랙마다 넣는다 */
+.track { border-left: 4px solid var(--track-color, var(--line)); }
+/* 음소거(또는 다른 트랙 솔로 중): 격자·이름만 흐리게 — 헤더 버튼(음소거/솔로 해제)은 또렷하게 둔다 */
+.track.muted .gridscroll, .track.muted .track-head .name { opacity: .4; }
+.track.soloed { box-shadow: 0 0 0 1px var(--playhead) inset; }
 .track-head {
   display: flex;
   align-items: center;
@@ -372,7 +376,40 @@ button.primary { background: var(--accent); color: #0b1020; font-weight: 600; bo
   margin-bottom: 8px;
 }
 .track.collapsed .track-head { margin-bottom: 0; }
-.track-head .name { font-weight: 600; }
+.track-head .name { font-weight: 600; color: var(--track-color, var(--text)); cursor: default; }
+.track-head .t-sound { max-width: 160px; text-overflow: ellipsis; }
+/* 음소거(🔇)·솔로(🎧): 작은 토글. 켜지면 색으로 — 음소거=빨강, 솔로=노랑(재생 위치 색과 같은 계열) */
+.track-head .t-mute, .track-head .t-solo { padding: 5px 8px; min-width: 36px; font-size: 14px; line-height: 1.1; }
+.track-head .t-mute.active { background: #b91c1c; border-color: #b91c1c; }
+.track-head .t-solo.active { background: var(--playhead); border-color: var(--playhead); }
+.track-head .t-rev.active { background: #3b6ef0; border-color: #3b6ef0; color: #fff; }
+.track-head .t-more { font-size: 16px; line-height: 1; padding: 4px 8px; }
+
+/* ── 팝업 메뉴(트랙 ⋯) ── */
+.popmenu {
+  position: fixed;
+  z-index: 35;                 /* 트랙·상단바 위, 모달(아래 .modal) 아래 */
+  display: flex;
+  flex-direction: column;
+  min-width: 168px;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .5);
+}
+.popmenu button {
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 14px;
+}
+.popmenu button:hover:not(:disabled), .popmenu button:focus-visible { background: var(--panel2); outline: none; }
+.popmenu button:disabled { opacity: .35; cursor: default; }
+.popmenu button.danger { color: #f87171; }
+.popmenu-sep { height: 1px; background: var(--line); margin: 4px 2px; }
 .track-head .spacer { flex: 1; }
 .track-head select, .track-head button { padding: 6px 10px; }
 /* 작은 아이콘 버튼(접기·이름변경·순서) */
