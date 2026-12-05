@@ -583,9 +583,59 @@ function clearTracks() {
 // ══════════════════════════════════════════════════════════════
 const tracksEl = document.getElementById("tracks");
 
+// ── 고스트 노트: 다른 멜로디 트랙의 음을 흐리게 겹쳐 보여 준다(FL Studio 'Ghost notes') ──
+// 멜로디·베이스·화음이 서로 어떻게 맞물리는지, 트랙을 오가며 눈으로 맞추지 않고 바로 보면서 찍게 하려고.
+// 뷰 설정이라 곡이 아니라 브라우저에 저장. 드럼은 줄 의미가 달라 대상·출처 모두에서 뺀다.
+const LS_GHOST = "musik-maker.ghost";
+let ghostOn = lsGet(LS_GHOST) === "1";
+let ghostRaf = 0;
+function scheduleGhosts() { // 한 프레임에 한 번만(연속 변경·재그리기를 묶음)
+  if (ghostRaf) return;
+  ghostRaf = requestAnimationFrame(() => { ghostRaf = 0; refreshGhosts(); });
+}
+// 칸마다 '음이 있는 멜로디 트랙 수'를 한 번 세고, 트랙별로 (전체 − 자기 것) > 0 인 칸을 고스트로.
+// 바뀐 칸만 class를 고친다(t._ghost=지금 칠해진 칸 키 Set). 다시 그려져 칸 요소가 새것이면 처음부터 칠한다.
+function refreshGhosts() {
+  const melody = tracks.filter((t) => t.type === "melody" && t.grid);
+  const cnt = new Map(); // key(r*100000+c) → 그 칸에 음이 있는 멜로디 트랙 수
+  const own = (t, r, c) => !!(t.grid[r] && t.grid[r][c]) || !!(t.half && t.half[r] && t.half[r][c]);
+  if (ghostOn && melody.length > 1) {
+    for (const t of melody) for (let r = 0; r < t.grid.length; r++) for (let c = 0; c < t.grid[r].length; c++) {
+      if (own(t, r, c)) { const k = r * 100000 + c; cnt.set(k, (cnt.get(k) || 0) + 1); }
+    }
+  }
+  for (const t of tracks) {
+    if (!t.cellEls) continue;
+    const prev = t._ghostEls === t.cellEls && t._ghost ? t._ghost : new Set();
+    const next = new Set();
+    if (t.type === "melody") for (const [k, n] of cnt) {
+      const r = Math.floor(k / 100000), c = k % 100000;
+      if (n - (own(t, r, c) ? 1 : 0) > 0) next.add(k);
+    }
+    for (const k of prev) if (!next.has(k)) { const el = t.cellEls[Math.floor(k / 100000)]?.[k % 100000]; if (el) el.classList.remove("ghost"); }
+    for (const k of next) if (!prev.has(k)) { const el = t.cellEls[Math.floor(k / 100000)]?.[k % 100000]; if (el) el.classList.add("ghost"); }
+    t._ghost = next; t._ghostEls = t.cellEls;
+  }
+}
+const ghostBtn = document.getElementById("ghostBtn");
+function updateGhostUI() {
+  if (!ghostBtn) return;
+  ghostBtn.classList.toggle("active", ghostOn);
+  ghostBtn.textContent = ghostOn ? "👻 고스트 ●" : "👻 고스트 ○";
+}
+if (ghostBtn) ghostBtn.addEventListener("click", () => {
+  ghostOn = !ghostOn;
+  lsSet(LS_GHOST, ghostOn ? "1" : "0");
+  updateGhostUI();
+  refreshGhosts();
+  showToast(ghostOn ? "고스트 켜짐 — 다른 멜로디 트랙의 음이 옅은 띠로 보입니다" : "고스트 꺼짐");
+});
+updateGhostUI();
+
 function render() {
   tracksEl.innerHTML = "";
   for (const track of tracks) tracksEl.appendChild(renderTrack(track));
+  scheduleGhosts();             // 새 칸 요소에 고스트 다시 칠하기
   prevPlayheadCol = -1;         // 셀이 새로 그려졌으니 노란 열 다시 칠한다
   if (typeof markPlayheadColumn === "function") markPlayheadColumn();
   prevEditCol = -1;             // 초록 편집 열도 다시 칠한다
@@ -1674,6 +1724,7 @@ function markDirty() {
   if (loading) return;
   dirty = true;
   updateSaveButton();
+  scheduleGhosts(); // 음이 바뀌었으면 다른 트랙의 고스트도 갱신
   historyTouch(); // 실행 취소 기록(잠깐 뒤에 한 번에 — 슬라이더 드래그 같은 연속 변경은 한 단계로 묶임)
 }
 function saveActive() {
