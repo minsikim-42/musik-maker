@@ -26,6 +26,29 @@
       "description": "조성 종류(선택). 아래 id 외에 'major'/'minor'/'minor pentatonic'/'harmonic minor'/'장조'/'단조' 같은 표기도 받는다. 'none'=끔.",
       "examples": ["none", "major", "minor", "majPenta", "minPenta", "blues", "dorian", "harmMinor"]
     },
+    "chords": {
+      "description": "코드 진행(선택). 트랙에 \"pattern\"을 주면 이 진행으로 반주 음을 자동 생성해 notes에 더한다(불러오기 전용 — 곡엔 결과 음만 남고 내보내기에도 음으로 나옴). 형태: ① 마디별 배열 [\"Am\",\"F\",\"C\",\"G\"] — 마디 수보다 짧으면 반복, 한 칸에 \"C G\"처럼 여러 개면 그 마디를 똑같이 나눔, null/\"-\"=쉼 ② 문자열 \"Am F C G\"(공백=마디) 또는 \"Am F | C G\"(|=마디, 공백=마디 안 나눔) ③ [{\"c\":\"Am\",\"t\":0},{\"c\":\"F\",\"t\":8}] — 칸 위치 지정, 다음 코드 전까지 이어짐. 코드 표기: C Cm C7 Cmaj7(CM7) Cm7 Cdim Cdim7 Cm7b5(Cø) Caug(C+) Csus2 Csus4 C7sus4 C5 C6 Cm6 Cadd9 C9 Cm9 Cmaj9 CmM7, 플랫(Bb) 허용, 슬래시(C/E)=베이스음. 모르는 코드는 그 구간을 비우고 경고.",
+      "oneOf": [
+        { "type": "string", "examples": ["Am F C G", "Am F | C G"] },
+        {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              { "type": ["string", "null"], "examples": ["Am", "C G", "-"] },
+              {
+                "type": "object",
+                "required": ["c", "t"],
+                "additionalProperties": false,
+                "properties": {
+                  "c": { "type": "string", "description": "코드 이름" },
+                  "t": { "type": "integer", "minimum": 0, "description": "시작 칸(0부터)" }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
     "sounds": {
       "type": "array",
       "description": "곡 전용 커스텀 신스. 트랙에서 \"sound\":\"<이 소리의 name>\"으로 참조한다. 선택.",
@@ -40,7 +63,7 @@
   "definitions": {
     "track": {
       "type": "object",
-      "required": ["notes"],
+      "anyOf": [{ "required": ["notes"] }, { "required": ["pattern"] }],
       "additionalProperties": false,
       "properties": {
         "name": { "type": "string" },
@@ -61,6 +84,13 @@
         "volume": { "type": "number", "minimum": -30, "maximum": 6, "description": "트랙 볼륨(dB). 0=기본." },
         "muted": { "type": "boolean", "default": false },
         "reverb": { "type": "boolean", "default": false, "description": "트랙 잔향(리버브) 켜기." },
+        "pattern": {
+          "type": "string",
+          "enum": ["whole", "beats", "offbeat", "arp", "arp-updown", "bass", "bass-alt", "bass-octave"],
+          "description": "최상위 chords로 이 트랙의 반주 음을 자동 생성(notes와 합쳐짐). whole=코드 바뀔 때·매 마디 첫 칸 화음, beats=매 박 화음, offbeat=엇박 화음, arp=아래→위 8분음표, arp-updown=위로 갔다 아래로, bass=매 박 근음, bass-alt=근음·5도 번갈아, bass-octave=근음·옥타브 8분음표. 드럼 트랙엔 못 씀."
+        },
+        "octave": { "type": "integer", "minimum": 3, "maximum": 5, "description": "pattern의 근음 옥타브(기본: 화음·arp 4, bass 계열 3). C3~C6 밖 음은 옥타브를 옮겨 넣는다." },
+        "step": { "type": "integer", "minimum": 1, "description": "pattern이 몇 칸마다 치는지(기본: 박마다=beatUnit, arp·bass-octave는 반 박)." },
         "notes": {
           "type": "array",
           "items": { "$ref": "#/definitions/note" }

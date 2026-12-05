@@ -2515,6 +2515,131 @@ function parseKeyName(v) {
   const root = NOTE_NAMES.indexOf(nm);
   return { root: root < 0 ? null : root, scaleHint: m[3].trim() };
 }
+
+// ── 코드 진행(chords) → 자동 반주(pattern) ─────────────────────
+// AI가 화음 음을 하나하나 계산해 찍다 틀리기 쉬워서(음 수백 개), 곡 최상위 "chords"(코드 진행)와 트랙 "pattern"(반주 모양)만
+// 주면 음을 대신 만들어 넣는다. 불러오기 전용 생성기 — 곡에는 결과 음만 남고, 내보내기에도 음으로 나온다.
+// 코드 품질(루트 뒤 표기) → 근음 대비 반음 간격. 대소문자 구분(m=단조, M=장7 계열).
+const CHORD_QUALITY_MAP = {
+  "": [0, 4, 7], maj: [0, 4, 7], M: [0, 4, 7],
+  m: [0, 3, 7], min: [0, 3, 7], "-": [0, 3, 7],
+  "7": [0, 4, 7, 10], dom7: [0, 4, 7, 10],
+  maj7: [0, 4, 7, 11], M7: [0, 4, 7, 11], "Δ": [0, 4, 7, 11], "Δ7": [0, 4, 7, 11],
+  m7: [0, 3, 7, 10], min7: [0, 3, 7, 10], "-7": [0, 3, 7, 10],
+  mM7: [0, 3, 7, 11], mmaj7: [0, 3, 7, 11],
+  dim: [0, 3, 6], "°": [0, 3, 6], dim7: [0, 3, 6, 9], "°7": [0, 3, 6, 9],
+  m7b5: [0, 3, 6, 10], "ø": [0, 3, 6, 10], "ø7": [0, 3, 6, 10],
+  aug: [0, 4, 8], "+": [0, 4, 8],
+  sus2: [0, 2, 7], sus4: [0, 5, 7], sus: [0, 5, 7], "7sus4": [0, 5, 7, 10],
+  "5": [0, 7], "6": [0, 4, 7, 9], m6: [0, 3, 7, 9],
+  add9: [0, 4, 7, 14], "9": [0, 4, 7, 10, 14], m9: [0, 3, 7, 10, 14], maj9: [0, 4, 7, 11, 14],
+};
+// "Am7" · "Bbmaj7" · "F#m" · "C/E"(슬래시=베이스음) → { root, iv:[반음], bass } | null
+function parseChordSymbol(sym) {
+  const [main, slash] = String(sym == null ? "" : sym).trim().split("/");
+  const pk = parseKeyName(main);
+  const m = /^\s*[A-Ga-g][#b♯♭]?(.*)$/.exec(main || "");
+  if (pk.root == null || !m) return null;
+  const iv = CHORD_QUALITY_MAP[m[1].trim()];
+  if (!iv) return null;
+  let bass = pk.root;
+  if (slash != null) {
+    const pb = parseKeyName(slash);
+    if (pb.root == null || pb.scaleHint) return null;
+    bass = pb.root;
+  }
+  return { root: pk.root, iv, bass };
+}
+// chords → 구간 목록 [{ s, e, sym, ch|null }]. 형태:
+//   ["Am","F","C","G"]  마디마다 하나(마디 수보다 짧으면 반복). 한 마디에 "C G"처럼 여러 개면 마디를 똑같이 나눔.
+//   "Am F | C G"        문자열: "|"가 있으면 마디 구분, 없으면 공백 하나하나가 마디.
+//   [{"c":"Am","t":0}, {"c":"F","t":8}]  칸 위치 지정(다음 코드 전까지 이어짐, 반복 없음).
+//   null · "-" · "" = 그 마디(구간) 쉼.
+function parseChordTimeline(chords, steps, barLen, warn) {
+  let list = chords;
+  if (typeof list === "string") list = list.includes("|") ? list.split("|") : list.trim().split(/\s+/);
+  if (!Array.isArray(list) || !list.length) return [];
+  const starts = []; // { s, sym }
+  const bars = Math.ceil(steps / barLen);
+  if (list.some((x) => x && typeof x === "object")) {
+    for (const x of list) {
+      if (!x || typeof x !== "object") continue;
+      const s = Math.round(Number(x.t));
+      if (!(s >= 0 && s < steps)) { warn(`chords: t=${x.t} 칸 범위 밖 → 무시`); continue; }
+      starts.push({ s, sym: x.c != null ? x.c : x.chord });
+    }
+  } else {
+    for (let b = 0; b < bars; b++) {
+      const entry = list[b % list.length];
+      const parts = entry == null ? [null] : String(entry).trim().split(/\s+/).filter(Boolean);
+      if (!parts.length) parts.push(null);
+      parts.forEach((sym, i) => starts.push({ s: b * barLen + Math.round((i * barLen) / parts.length), sym }));
+    }
+  }
+  starts.sort((a, b) => a.s - b.s);
+  const unknown = new Set();
+  const segs = starts.map((x, i) => {
+    const e = i + 1 < starts.length ? starts[i + 1].s : steps;
+    const rest = x.sym == null || x.sym === "-" || String(x.sym).trim() === "";
+    const ch = rest ? null : parseChordSymbol(x.sym);
+    if (!rest && !ch) unknown.add(String(x.sym));
+    return { s: x.s, e: Math.min(e, steps), sym: x.sym, ch };
+  }).filter((g) => g.e > g.s);
+  for (const u of unknown) warn(`코드 "${u}" 인식 실패 → 그 구간 비움`);
+  return segs;
+}
+// 반주 모양. step = 몇 칸마다 치는지(트랙 "step"으로 바꿀 수 있음). octave = 근음 옥타브 기본값.
+const ACCOMP_PATTERNS = {
+  "whole":       { desc: "코드가 바뀔 때(그리고 매 마디 첫 칸) 화음 한 번", octave: 4 },
+  "beats":       { desc: "매 박 화음", octave: 4 },
+  "offbeat":     { desc: "박 사이(엇박) 화음 — 레게·스카 느낌", octave: 4 },
+  "arp":         { desc: "화음 음을 아래→위로 8분음표씩", octave: 4 },
+  "arp-updown":  { desc: "화음 음을 위로 갔다 아래로", octave: 4 },
+  "bass":        { desc: "매 박 근음(베이스)", octave: 3 },
+  "bass-alt":    { desc: "근음–5도 번갈아(1·3박 근음, 2·4박 5도)", octave: 3 },
+  "bass-octave": { desc: "근음–옥타브 위 8분음표 번갈아(디스코)", octave: 3 },
+};
+const MELODY_MIDI_LO = 48, MELODY_MIDI_HI = 84; // C3~C6 (MELODY_NOTES 음역)
+const midiToName = (m) => NOTE_NAMES[((m % 12) + 12) % 12] + (Math.floor(m / 12) - 1);
+function fitMelodyMidi(m) { while (m > MELODY_MIDI_HI) m -= 12; while (m < MELODY_MIDI_LO) m += 12; return m; }
+// 한 트랙의 반주 음 목록 [{ n, t, h? }] — 구간(segs)마다 pattern 모양으로.
+function accompNotes(segs, pattern, opts) {
+  const { beatUnit, barLen, octave } = opts;
+  const out = [];
+  const defStep = pattern.startsWith("arp") || pattern === "bass-octave" ? Math.max(1, Math.floor(beatUnit / 2)) : beatUnit;
+  const step = Math.max(1, Math.round(opts.step || defStep));
+  for (const g of segs) {
+    if (!g.ch) continue;
+    const base = 12 * (octave + 1);
+    const tones = [...new Set(g.ch.iv.map((iv) => fitMelodyMidi(base + g.ch.root + iv)))].sort((a, b) => a - b);
+    const bass = fitMelodyMidi(base + g.ch.bass); // 슬래시 코드면 그 베이스음(C/E → E)
+    const fifth = fitMelodyMidi(bass + 7);
+    const push = (m, t, h) => out.push(h ? { n: midiToName(m), t, h: true } : { n: midiToName(m), t });
+    if (pattern === "whole") {
+      for (let t = g.s; t < g.e; t++) if (t === g.s || t % barLen === 0) for (const m of tones) push(m, t);
+      continue;
+    }
+    if (pattern === "offbeat") {
+      if (step === 1) { for (let t = g.s; t < g.e; t++) for (const m of tones) push(m, t, true); continue; } // 엇박이 칸 사이 → 반칸
+      const off = Math.floor(step / 2);
+      for (let t = g.s; t < g.e; t++) if (t % step === off) for (const m of tones) push(m, t);
+      continue;
+    }
+    // 나머지: step 간격(마디 기준 정렬) + 코드가 박 중간에서 바뀌면 그 칸에서도 시작
+    const hits = [];
+    for (let t = g.s; t < g.e; t++) if ((t % barLen) % step === 0 || t === g.s) hits.push(t);
+    const seq = pattern === "arp-updown" && tones.length > 2 ? [...tones, ...tones.slice(1, -1).reverse()] : tones;
+    hits.forEach((t, k) => {
+      if (pattern === "beats") for (const m of tones) push(m, t);
+      else if (pattern === "arp" || pattern === "arp-updown") push(seq[k % seq.length], t);
+      else if (pattern === "bass") push(bass, t);
+      else if (pattern === "bass-alt") push(Math.floor((t % barLen) / step) % 2 ? fifth : bass, t);
+      else if (pattern === "bass-octave") push(k % 2 ? fitMelodyMidi(bass + 12) : bass, t);
+    });
+  }
+  return out;
+}
+
 function songToJSON() {
   const s = activeSession();
   const d = serialize();
@@ -2564,6 +2689,10 @@ function friendlyToData(obj, report) {
   const sounds = srcSounds.map((x) => ({ id: genSoundId(), ...defaultParams(), ...x }));
   const idByName = {};
   srcSounds.forEach((x, i) => { if (x && x.name) idByName[x.name] = sounds[i].id; });
+  // 코드 진행(chords) → 구간 목록. 트랙의 "pattern"이 이걸로 반주 음을 만든다(명시한 notes와 합쳐짐).
+  const barLen = beatUnit * barBeats;
+  const chordSegs = obj.chords != null ? parseChordTimeline(obj.chords, steps, barLen, warn) : [];
+  if (obj.chords != null && !chordSegs.some((g) => g.ch)) warn("chords에 쓸 수 있는 코드가 없음 → 자동 반주 없음");
   const tracks = (Array.isArray(obj.tracks) ? obj.tracks : []).map((t) => {
     const isDrums = t.type === "drums" || t.instrument === "drums";
     const rows = isDrums ? DRUM_ROWS : MELODY_NOTES;
@@ -2580,6 +2709,25 @@ function friendlyToData(obj, report) {
       (nt.h ? half : grid)[r][c] = true;
       if (report) report.placed++;
     }
+    // 자동 반주: pattern이 있으면 chords로 음을 만들어 더한다(이미 켜진 칸은 그대로 → 중복 집계 안 함).
+    if (t.pattern != null) {
+      const pat = String(t.pattern).trim().toLowerCase();
+      if (isDrums) warn(`트랙 "${tname}": 드럼 트랙엔 pattern을 쓸 수 없음 → 무시`);
+      else if (!ACCOMP_PATTERNS[pat]) warn(`트랙 "${tname}": pattern "${t.pattern}" 모름 (가능: ${Object.keys(ACCOMP_PATTERNS).join(", ")})`);
+      else if (!chordSegs.some((g) => g.ch)) warn(`트랙 "${tname}": pattern이 있지만 쓸 chords가 없음 → 무시`);
+      else {
+        const oct = Number(t.octave);
+        const octave = Number.isFinite(oct) ? Math.max(3, Math.min(5, Math.round(oct))) : ACCOMP_PATTERNS[pat].octave;
+        for (const nt of accompNotes(chordSegs, pat, { beatUnit, barLen, octave, step: t.step })) {
+          const r = rows.indexOf(nt.n);
+          if (r < 0 || !(nt.t >= 0 && nt.t < steps)) continue;
+          const arr = nt.h ? half : grid;
+          if (arr[r][nt.t]) continue;
+          arr[r][nt.t] = true;
+          if (report) { report.placed++; report.generated = (report.generated || 0) + 1; }
+        }
+      }
+    }
     let instrument;
     if (isDrums) instrument = null;
     else if (t.sound && idByName[t.sound]) instrument = "snd:" + idByName[t.sound];
@@ -2589,13 +2737,14 @@ function friendlyToData(obj, report) {
   return { bpm, bars, beatUnit, barBeats, scaleRoot, scaleType, sounds, tracks };
 }
 // 상태를 바꾸지 않고 곡 JSON을 검증(dry-run). AI가 불러오기 전에 유효성·드롭 여부를 확인하는 용도.
-//   반환 { ok, placed, dropped, badNames:[..], oob:[{track,n,t}..], steps, key, scale, offScale, warnings:[..], errors:[..] }
+//   반환 { ok, placed, generated, dropped, badNames:[..], oob:[{track,n,t}..], steps, key, scale, offScale, warnings:[..], errors:[..] }
 //   offScale = 조성이 켜져 있을 때 조성 밖 멜로디 음 수(배치는 되지만 조성과 안 맞을 수 있음 — AI 자기 점검용)
+//   generated = chords+pattern으로 자동 생성된 음 수(placed에 포함)
 function validateFriendlyJSON(obj) {
   const errors = [];
-  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return { ok: false, placed: 0, dropped: 0, badNames: [], oob: [], steps: 0, key: null, scale: "none", offScale: 0, warnings: [], errors: ["곡 객체(JSON)가 아닙니다"] };
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return { ok: false, placed: 0, generated: 0, dropped: 0, badNames: [], oob: [], steps: 0, key: null, scale: "none", offScale: 0, warnings: [], errors: ["곡 객체(JSON)가 아닙니다"] };
   if (!Array.isArray(obj.tracks)) errors.push("tracks 배열이 필요합니다");
-  const report = { placed: 0, bad: [], oob: [], warnings: [] };
+  const report = { placed: 0, generated: 0, bad: [], oob: [], warnings: [] };
   let steps = 0, key = null, scale = "none", offScale = 0;
   try {
     const d = friendlyToData(obj, report);
@@ -2612,11 +2761,11 @@ function validateFriendlyJSON(obj) {
   }
   catch (e) { errors.push(e.message); }
   const badNames = [...new Set(report.bad.map((b) => b.n))];
-  return { ok: errors.length === 0, placed: report.placed, dropped: report.bad.length + report.oob.length, badNames, oob: report.oob, steps, key, scale, offScale, warnings: report.warnings, errors };
+  return { ok: errors.length === 0, placed: report.placed, generated: report.generated, dropped: report.bad.length + report.oob.length, badNames, oob: report.oob, steps, key, scale, offScale, warnings: report.warnings, errors };
 }
 // 불러온 곡을 새 세션으로 담고 연다. 배치/무시 집계 리포트를 반환(호출부가 사용자에게 안내).
 function loadFriendlyJSON(obj) {
-  const report = { placed: 0, bad: [], oob: [], warnings: [] };
+  const report = { placed: 0, generated: 0, bad: [], oob: [], warnings: [] };
   const data = friendlyToData(obj, report);
   const sess = { id: genId(), name: String(obj.name || "불러온 곡").slice(0, 60), updatedAt: Date.now(), data };
   sessions.unshift(sess);
@@ -2656,6 +2805,7 @@ function openJsonModal() {
       modal.hidden = true;
       const dropped = rep.bad.length + rep.oob.length;
       let msg = `불러왔습니다 — 음 ${rep.placed}개 배치`;
+      if (rep.generated) msg += `(자동 반주 ${rep.generated}개 포함)`;
       if (dropped) {
         const parts = [];
         if (rep.bad.length) parts.push(`음이름 ${new Set(rep.bad.map((b) => b.n)).size}종 인식 실패`);
@@ -3505,7 +3655,7 @@ async function exportWav() {
 // 이 앱에서 곡을 만들 때 필요한 "어휘"를 한 번에 알려준다(악기·드럼·파형·프리셋·API 목록).
 function musikMakerInfo() {
   return {
-    format: "friendly JSON — schema/song.schema.json, examples/dungeon-adventure.json 참고",
+    format: "friendly JSON — schema/song.schema.json, examples/dungeon-adventure.json · examples/chord-progression.json(자동 반주) 참고",
     grid: "1칸 = 16분음표. 칸 수 = bars × beatUnit × barBeats. t는 0 ~ 칸수-1.",
     noteRange: { melody: MELODY_NOTES[MELODY_NOTES.length - 1] + " ~ " + MELODY_NOTES[0], rows: MELODY_NOTES.length },
     drums: DRUM_ROWS.slice(),                    // ["하이햇","스네어","킥"] (kick/snare/hihat/hh 별칭 허용)
@@ -3514,11 +3664,17 @@ function musikMakerInfo() {
     // 조성(선택): 곡 최상위 "key"(근음, "A"/"Bb"/"A minor") + "scale"(아래 id). 조성 밖 줄은 어둡게 보이고 스냅 대상.
     keys: NOTE_NAMES.slice(),
     scales: SCALE_LIST.map((s) => ({ id: s.id, name: s.name, steps: s.steps })),
+    // 자동 반주(선택): 곡 최상위 "chords"(["Am","F","C","G"] 마디별, 짧으면 반복) + 트랙 "pattern"(아래) [+ "octave", "step"]
+    chords: {
+      qualities: Object.keys(CHORD_QUALITY_MAP).map((q) => "C" + q), // 예: C, Cm, C7, Cmaj7, Cm7, Cdim, Csus4 … (+ "/E" 슬래시 베이스)
+      forms: ['["Am","F","C","G"]', '"Am F | C G"', '[{"c":"Am","t":0},{"c":"F","t":8}]'],
+      patterns: Object.fromEntries(Object.entries(ACCOMP_PATTERNS).map(([k, v]) => [k, `${v.desc} (기본 octave ${v.octave})`])),
+    },
     presets: INSTRUMENT_PRESETS.map((p) => ({ name: p.name, params: p.p })),
     api: {
       discover: "musikMakerInfo()",
-      validate: "validateFriendlyJSON(obj) → {ok,placed,dropped,badNames,oob,steps,key,scale,offScale,warnings,errors}  (상태 안 바꿈)",
-      load: "loadFriendlyJSON(obj) → 새 곡으로 열고 {placed,bad,oob} 리포트",
+      validate: "validateFriendlyJSON(obj) → {ok,placed,generated,dropped,badNames,oob,steps,key,scale,offScale,warnings,errors}  (상태 안 바꿈)",
+      load: "loadFriendlyJSON(obj) → 새 곡으로 열고 {placed,generated,bad,oob,warnings} 리포트",
       verify: "await renderActiveSongStats() → {durationSec,peak,rms,clippedSamples,silent,tracks}  (귀 없이 소리 확인)",
       exportJSON: "songToJSON() → 지금 곡을 friendly JSON으로",
     },

@@ -8,6 +8,7 @@
 
 - 기계용 스키마: [`schema/song.schema.json`](schema/song.schema.json) (JSON Schema draft-07)
 - 완성 예제: [`examples/dungeon-adventure.json`](examples/dungeon-adventure.json) (칩튠 던전 루프, 4트랙)
+- 자동 반주 예제: [`examples/chord-progression.json`](examples/chord-progression.json) (C–G–Am–F, 반주·베이스는 `chords`+`pattern`으로 생성)
 
 ---
 
@@ -53,6 +54,47 @@
 - 인식 못 한 key/scale은 조성 끔으로 두고 리포트에 경고가 뜬다.
 - **자기 점검**: `validateFriendlyJSON(obj).offScale` = 조성 밖 멜로디 음 수. 의도치 않게 크면 음을 잘못 고른 것이다.
 
+## 코드 진행 → 자동 반주 (화음·베이스 음을 하나하나 계산하지 말 것)
+
+반주 음을 직접 찍으면 수백 개를 계산하다 틀리기 쉽다. 곡 최상위에 **`"chords"`**(코드 진행)를 두고,
+반주 트랙에 **`"pattern"`**(반주 모양)만 주면 앱이 음을 만들어 넣는다. 멜로디는 평소처럼 `notes`로 직접 쓴다.
+
+```json
+{ "name": "데모", "bpm": 96, "bars": 8, "key": "C", "scale": "major",
+  "chords": ["C", "G", "Am", "F"],
+  "tracks": [
+    { "name": "멜로디", "instrument": "piano", "notes": [ {"n":"E5","t":0}, {"n":"G5","t":4} ] },
+    { "name": "반주",   "instrument": "pluck", "pattern": "arp",      "volume": -8 },
+    { "name": "베이스", "instrument": "bass",  "pattern": "bass-alt", "volume": -4 }
+  ] }
+```
+
+- **`chords` 형태**
+  - `["C","G","Am","F"]` — 마디마다 하나. **마디 수보다 짧으면 반복**(위 예: 8마디 = 진행 2번).
+  - 한 마디에 두 코드: `["C G", "Am F"]` → 그 마디를 반씩. 쉼: `null` 또는 `"-"`.
+  - 문자열도 된다: `"C G Am F"`(공백=마디) · `"C G | Am F"`(`|`=마디, 공백=마디 안 나눔).
+  - 칸 위치 지정: `[{"c":"Am","t":0}, {"c":"F","t":8}]` — 다음 코드 전까지 이어짐(반복 없음).
+- **코드 표기**: `C` `Cm` `C7` `Cmaj7`(`CM7`) `Cm7` `Cdim` `Cdim7` `Cm7b5`(`Cø`) `Caug`(`C+`) `Csus2` `Csus4` `C7sus4` `C5` `C6` `Cm6` `Cadd9` `C9` `Cm9` `Cmaj9` `CmM7`.
+  플랫 OK(`Bb`, `Ebm`). 슬래시 `C/E` = 베이스음 E(bass 계열 패턴에 반영). 로마 숫자(`I–V–vi–IV`)는 아직 안 됨 → 코드 이름으로.
+- **`pattern`**
+
+  | 값 | 모양 | 기본 옥타브 |
+  |---|---|---|
+  | `whole` | 코드가 바뀔 때(+매 마디 첫 칸) 화음 한 번 | 4 |
+  | `beats` | 매 박 화음 | 4 |
+  | `offbeat` | 박 사이(엇박) 화음 — 레게·스카 | 4 |
+  | `arp` | 화음 음을 아래→위로 8분음표씩 | 4 |
+  | `arp-updown` | 위로 갔다 아래로 | 4 |
+  | `bass` | 매 박 근음 | 3 |
+  | `bass-alt` | 1·3박 근음, 2·4박 5도 | 3 |
+  | `bass-octave` | 근음–옥타브 위 8분음표 번갈아(디스코) | 3 |
+
+- 선택: `"octave"`(3~5, 근음 옥타브) · `"step"`(몇 칸마다 칠지. 기본=박마다, `arp`·`bass-octave`는 반 박). C3~C6을 넘는 음은 옥타브를 옮겨 넣는다(잘리지 않음).
+- 생성된 음은 그 트랙의 `notes`와 **합쳐진다**(반주 위에 장식음 추가 가능). 드럼 트랙엔 `pattern`을 못 쓴다.
+- **불러오기 전용 생성기**: 곡에는 결과 음만 남고, 내보내기(`songToJSON`)에도 `chords` 없이 음으로 나온다.
+- **볼륨**: 화음 패턴은 한 칸에 음이 여럿 겹쳐 크다 → 반주 트랙은 `"volume": -6 ~ -10` 권장. `renderActiveSongStats()`의 `clippedSamples`가 0인지 확인.
+- 점검: `validateFriendlyJSON(obj).generated` = 자동 생성된 음 수. 모르는 코드·패턴은 `warnings`에 뜬다.
+
 ## 악기 고르기
 
 - **내장 악기**(트랙에 `"instrument"`): `piano` · `synth` · `pluck` · `bass` · `guitar` · `wind`(클라리넷).
@@ -78,13 +120,13 @@
 
 ```js
 validateFriendlyJSON(obj)
-// → { ok, placed, dropped, badNames:[], oob:[], steps, key, scale, offScale, warnings:[], errors:[] }
+// → { ok, placed, generated, dropped, badNames:[], oob:[], steps, key, scale, offScale, warnings:[], errors:[] }
 ```
 
 실제로 새 곡으로 불러오려면:
 
 ```js
-loadFriendlyJSON(obj)   // 새 세션으로 담고 연다. { placed, bad, oob, warnings } 리포트 반환
+loadFriendlyJSON(obj)   // 새 세션으로 담고 연다. { placed, generated, bad, oob, warnings } 리포트 반환
 ```
 
 소리 품질(피크·하드클리핑)은 `Tone.Offline`로 오프라인 렌더해 파형을 재서 확인한다(자세한 방법 `CLAUDE.md`).

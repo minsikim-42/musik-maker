@@ -89,7 +89,7 @@ git add -A && git commit -m "..." && git push
 | 컨트롤 배선 | `setBpm` `changeBars` `setBeatUnit` `setBarBeats` `syncTracksHorizontally` | 재생/템포/박자(박·마디)/트랙추가/공유/🔒트랙고정/줌. **곡 길이(마디)는 격자 오른쪽 끝 ＋/－** (`changeBars`) |
 | 드로어+메뉴 | `MENU` `openDrawer` `showToast` | 왼쪽 "내 곡" 목록 + 기능 메뉴 |
 | 링크 공유 | `encodeShare` `decodeShare` `gzipBytes` `openShareModal` `importFromHash` | 곡을 URL에 비트패킹(길면 gzip `#songz=`) |
-| JSON(AI용) ★ | `songToJSON` `friendlyToData` `validateFriendlyJSON` `loadFriendlyJSON` `openJsonModal` | 곡을 **음이름 목록 JSON**으로 주고받기(AI가 곡을 읽고 쓰기 쉬움. 드롭 리포트+dry-run 검증. 아래 전용 섹션) |
+| JSON(AI용) ★ | `songToJSON` `friendlyToData` `validateFriendlyJSON` `loadFriendlyJSON` `openJsonModal` · `parseChordSymbol` `parseChordTimeline` `accompNotes` `ACCOMP_PATTERNS` | 곡을 **음이름 목록 JSON**으로 주고받기(AI가 곡을 읽고 쓰기 쉬움. 드롭 리포트+dry-run 검증). **`chords`+트랙 `pattern`=자동 반주 생성**. 아래 전용 섹션 |
 | AI 프로그램 API ★ | `musikMakerInfo` `renderActiveSongStats` | AI/에이전트가 **직접 만들 필요 없이** 곡을 완성하는 루프: 발견(`musikMakerInfo`=악기·드럼·파형·프리셋·API 목록) → 검증 → 불러오기 → **귀 없는 수치 검증**(`renderActiveSongStats`=오프라인 렌더 peak/rms/clip/트랙별 음수) → 내보내기. 문서는 `AGENTS.md`, 스키마 `schema/song.schema.json`, 예제 `examples/dungeon-adventure.json` |
 | WAV 내보내기 | `exportWav` `scheduleTrackOffline` `audioBufferToWav` | `Tone.Offline` 렌더 → 16비트 PCM WAV |
 | MIDI ★ | `exportMidi` `parseMidi` `midiToSongData` `loadMidiArrayBuffer` `openMidiModal` `noteNameToMidi` | 표준 SMF 직접 읽고 쓰기(라이브러리 없음). 1칸=16분음표(PPQ480→120틱), 드럼=GM 채널10. 불러오기는 32분음표에 양자화(약간 손실) |
@@ -226,6 +226,11 @@ git add -A && git commit -m "..." && git push
   AI가 불러오기 전 유효성·드롭 여부를 확인하는 용도(세션·소리·격자를 만들지 않음). `offScale`=조성 밖 멜로디 음 수(곡 자체 조성 기준, 전역 상태 무관).
 - **조성 표기는 관대하게**(`parseKeyName`/`parseScaleName`): `"A minor"`·`"Am"`·`"Bb"`(→A#)·`"minor pentatonic"`·`"장조"` 등. key만 있으면 장조,
   scale만 있으면 근음 C. 인식 실패는 조성 끔 + `report.warnings`(모달 토스트에도 표시).
+- **자동 반주(불러오기 전용 생성기)**: 최상위 `chords`(마디별 `["Am","F","C","G"]`·짧으면 반복 / `"Am F | C G"` / `[{c,t}]`) + 트랙 `pattern`
+  (`ACCOMP_PATTERNS`: whole·beats·offbeat·arp·arp-updown·bass·bass-alt·bass-octave) [+ `octave` 3~5, `step`]. `parseChordSymbol`(`CHORD_QUALITY_MAP`, 슬래시 베이스)
+  → `parseChordTimeline`(구간 `{s,e,ch}`) → `accompNotes`(C3~C6 밖은 `fitMelodyMidi`로 옥타브 접기)가 음을 만들어 그 트랙 `notes`와 합친다.
+  곡 모델엔 chords를 저장하지 않는다(결과 음만) → 내보내기에도 음으로 나옴. 리포트·검증에 `generated`(자동 생성 음 수), 모르는 코드/패턴·드럼 트랙 pattern은 `warnings`.
+  예제 `examples/chord-progression.json`. 화음 패턴은 겹쳐 커서 반주 트랙은 -6~-10dB 권장(`renderActiveSongStats`로 clip 0 확인).
 - 곡을 코드로 만들어 검증할 때: `validateFriendlyJSON(obj)`로 먼저 점검하거나, `loadFriendlyJSON(obj)`를 직접 호출, 또는 모달 textarea에 붙여 "불러오기".
 
 ---
@@ -276,8 +281,8 @@ git add -A && git commit -m "..." && git push
 - [x] **박자 n×m(박자선·마디선)** · **편집 모드(잠금)** · **노트 이동 모드(선택이동) + 단일 노트 드래그** · **재생/정지=일시정지** · 수동 저장 · **JSON 내보내기/불러오기(AI용, 드롭 리포트+dry-run 검증)** · **MIDI 내보내기/불러오기(표준 SMF)**
 - [x] **레트로/칩튠 팩**(`pulse` 파형+듀티, `delay`(에코) FX, 프리셋 5종) · **AI 프로그램 API**(`musikMakerInfo` 발견 + `renderActiveSongStats` 귀 없는 수치 검증) · **AI용 스펙/예제 파일**(`AGENTS.md`·`schema/`·`examples/`)
 - [x] **조성(키·스케일) 하이라이트 + 🧲 스냅**(FL·Song Maker 참고, 공유 v8·JSON `key`/`scale`)
-- [x] **코드 스탬프**(클릭 한 번에 조성 맞춤 화음) · **실행 취소/다시 실행 + 키보드 단축키**(Space·Ctrl/⌘+Z·Shift+Z·Y·S) · **고스트 노트**
-- [ ] (다음 후보 — 타 앱 비교 분석 결과) 노트 길이 · 패턴+배치(BeepBox식) · Web MIDI 키보드 입력 · JSON `chords`→자동 반주
+- [x] **코드 스탬프**(클릭 한 번에 조성 맞춤 화음) · **실행 취소/다시 실행 + 키보드 단축키**(Space·Ctrl/⌘+Z·Shift+Z·Y·S) · **고스트 노트** · **JSON `chords`+`pattern` 자동 반주**
+- [ ] (다음 후보 — 타 앱 비교 분석 결과) 노트 길이 · 패턴+배치(BeepBox식) · Web MIDI 키보드 입력 · JSON 로마 숫자 코드(I–V–vi–IV)
 - [ ] ⚙️ 환경설정(왼쪽 메뉴 잠금 표시) · (더 크게) 기기 간 진짜 동기화 = 서버/계정 필요 · 멀티샘플 · 정식 오선지(음표 길이·쉼표·빔)
 - [ ] (알아둘 한계) **확장 신스 파라미터(필터·이펙트·모듈레이션·`pulseWidth`·`delay`·디튠)·줌은 공유 코덱에 안 담김** — 세션·JSON엔 온전. 링크에 담으려면 코덱 버전 올려야(wave는 append라 이미 담김)
 
