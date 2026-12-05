@@ -741,9 +741,15 @@ function renderTrack(track) {
   grid.style.gridTemplateColumns = `auto repeat(${steps}, ${zoomW}px)`; // 가로 줌: 칸 너비 고정 → 넘치면 가로 스크롤
   grid.style.setProperty("--cell-h", zoomH + "px"); // 세로 줌: 칸 높이
 
+  // 조성이 켜지면 멜로디 줄은 '검은건반' 대신 '조성 안/밖'으로 구분한다(근음 줄은 강조).
+  const useScale = track.type === "melody" && scaleOn();
   rows.forEach((rowName, r) => {
+    const rowOff = useScale && !inScale(rowName);
+    const rowRoot = useScale && isScaleRoot(rowName);
     const label = document.createElement("div");
-    label.className = "label-cell playable" + (track.type === "melody" && isSharp(rowName) ? " sharp" : "");
+    label.className = "label-cell playable"
+      + (track.type === "melody" && !useScale && isSharp(rowName) ? " sharp" : "")
+      + (rowOff ? " off-scale" : "") + (rowRoot ? " root-row" : "");
     label.textContent = rowName;
     label.title = "눌러서 이 음 소리 듣기";
     // 음 이름을 누르면 그 줄의 소리를 미리 듣는다(편집 잠금과 무관 — 수정이 아니라 소리 확인).
@@ -755,6 +761,7 @@ function renderTrack(track) {
       const cell = document.createElement("div");
       cell.className = "cell";
       if (track.type === "drums") cell.classList.add("drum");
+      else if (useScale) cell.classList.add(rowOff ? "off-scale" : rowRoot ? "root-row" : "in-scale");
       else if (isSharp(rowName)) cell.classList.add("black-key");
       // 마디선(굵게, barCells칸마다)이 박자선(얕게, beatUnit칸마다)보다 우선
       if (c % barCells() === 0) cell.classList.add("bar");
@@ -920,6 +927,76 @@ function updateZoomVUI() {
 if (zoomVOutBtn) zoomVOutBtn.addEventListener("click", () => zoomStepV(-1));
 if (zoomVInBtn) zoomVInBtn.addEventListener("click", () => zoomStepV(1));
 
+// ══════════════════════════════════════════════════════════════
+//  조성(키·스케일) — 멜로디 격자에서 조성 밖 줄을 어둡게, 근음 줄을 강조(FL 스케일 하이라이트 방식).
+//  37줄 반음이 전부 같아 보이면 초보자가 조성에 안 맞는 음을 찍기 쉬워서. 곡 내용이라 저장·공유에 담긴다.
+//  스냅(선택)은 편집 도구 설정이라 곡이 아니라 브라우저에 저장한다.
+// ══════════════════════════════════════════════════════════════
+// ⚠ 순서 = 공유 코덱(v8)의 스케일 인덱스. 새 스케일은 맨 뒤에만 추가할 것(중간 삽입 시 옛 링크가 다른 스케일로 열림).
+const SCALE_LIST = [
+  { id: "none",      name: "조성 끔",   steps: null },
+  { id: "major",     name: "장조",      steps: [0, 2, 4, 5, 7, 9, 11] },
+  { id: "minor",     name: "단조",      steps: [0, 2, 3, 5, 7, 8, 10] },
+  { id: "majPenta",  name: "장조 5음계", steps: [0, 2, 4, 7, 9] },
+  { id: "minPenta",  name: "단조 5음계", steps: [0, 3, 5, 7, 10] },
+  { id: "blues",     name: "블루스",    steps: [0, 3, 5, 6, 7, 10] },
+  { id: "dorian",    name: "도리안",    steps: [0, 2, 3, 5, 7, 9, 10] },
+  { id: "harmMinor", name: "화성 단조", steps: [0, 2, 3, 5, 7, 8, 11] },
+];
+let scaleRoot = 0;       // 근음 음높이(0=C … 11=B)
+let scaleType = "none";  // SCALE_LIST의 id
+const LS_SNAP = "musik-maker.scaleSnap";
+let scaleSnap = lsGet(LS_SNAP) === "1";
+
+const scaleOn = () => scaleType !== "none";
+const pitchClassOf = (noteName) => NOTE_NAMES.indexOf(String(noteName).replace(/-?\d+$/, ""));
+function inScale(noteName) {
+  const sc = SCALE_LIST.find((s) => s.id === scaleType);
+  if (!sc || !sc.steps) return true;
+  return sc.steps.includes((pitchClassOf(noteName) - scaleRoot + 12) % 12);
+}
+const isScaleRoot = (noteName) => scaleOn() && pitchClassOf(noteName) === scaleRoot;
+// 멜로디 행 r이 조성 밖이면 가장 가까운 조성 행으로. 같은 거리면 낮은 음(r+1 쪽) — 행 0이 가장 높은 음(C6).
+function snapRow(r) {
+  if (!scaleOn() || inScale(MELODY_NOTES[r])) return r;
+  for (let d = 1; d < 12; d++) {
+    if (r + d < MELODY_NOTES.length && inScale(MELODY_NOTES[r + d])) return r + d;
+    if (r - d >= 0 && inScale(MELODY_NOTES[r - d])) return r - d;
+  }
+  return r;
+}
+
+const scaleRootSel = document.getElementById("scaleRoot");
+const scaleTypeSel = document.getElementById("scaleType");
+const scaleSnapBtn = document.getElementById("scaleSnap");
+if (scaleRootSel) NOTE_NAMES.forEach((n, i) => scaleRootSel.appendChild(Object.assign(document.createElement("option"), { value: i, textContent: n })));
+if (scaleTypeSel) SCALE_LIST.forEach((s) => scaleTypeSel.appendChild(Object.assign(document.createElement("option"), { value: s.id, textContent: s.name })));
+function updateScaleUI() {
+  if (scaleRootSel) { scaleRootSel.value = String(scaleRoot); scaleRootSel.disabled = !scaleOn(); }
+  if (scaleTypeSel) scaleTypeSel.value = scaleType;
+  if (scaleSnapBtn) {
+    scaleSnapBtn.disabled = !scaleOn();
+    scaleSnapBtn.classList.toggle("active", scaleSnap && scaleOn());
+    scaleSnapBtn.textContent = scaleSnap ? "🧲 스냅 ●" : "🧲 스냅 ○";
+  }
+}
+function setScale(root, type) {
+  scaleRoot = ((Number(root) % 12) + 12) % 12;
+  scaleType = SCALE_LIST.some((s) => s.id === type) ? type : "none";
+  updateScaleUI();
+  render();      // 행 색(조성 안/밖·근음) 다시 칠하기
+  markDirty();
+}
+if (scaleRootSel) scaleRootSel.addEventListener("change", () => setScale(scaleRootSel.value, scaleType));
+if (scaleTypeSel) scaleTypeSel.addEventListener("change", () => setScale(scaleRoot, scaleTypeSel.value));
+if (scaleSnapBtn) scaleSnapBtn.addEventListener("click", () => {
+  scaleSnap = !scaleSnap;
+  lsSet(LS_SNAP, scaleSnap ? "1" : "0");
+  updateScaleUI();
+  showToast(scaleSnap ? "스냅 켜짐 — 조성 밖 줄에 찍으면 가장 가까운 조성 음으로 붙습니다" : "스냅 꺼짐");
+});
+updateScaleUI();
+
 const TAP_SLOP = 12; // 이 픽셀 이내로 움직인 손뗌은 탭으로 본다(스크롤/드래그와 구분).
 const HOLD_MS = 600; // 기존 노트를 이만큼 '길게 눌러야' 드래그 이동(수정)이 켜진다(실수 이동 방지).
 function clearHold(tap) { // 길게누르기 타이머 해제 + '이동 준비' 표시 제거
@@ -978,12 +1055,15 @@ function enableCellTap(grid, track) {
     // 2) 빈 자리 → 놓기. 반박자 분할(splitOn)이고 칸 오른쪽 절반이면 반칸, 아니면 한 칸.
     const rect = cell.getBoundingClientRect();
     const useHalf = splitOn() && (t.x >= rect.left + rect.width / 2);
+    // 스냅이 켜져 있으면 조성 밖 줄에 찍은 음을 가장 가까운 조성 음 줄로 옮겨 놓는다(가로 위치는 그대로).
+    const sr = track.type === "melody" && scaleSnap ? snapRow(r) : r;
+    const target = (track.cellEls[sr] && track.cellEls[sr][c]) || cell;
     const arr = useHalf ? track.half : track.grid;
-    arr[r][c] = true;
-    cell.classList.toggle(useHalf ? "half-on" : "on", true);
+    arr[sr][c] = true;
+    target.classList.toggle(useHalf ? "half-on" : "on", true);
     showEditMarker(c); // 찍은 칸이 플레이바 어디인지 별도 표식(재생 핸들은 안 옮김)
     // pointerup은 사용자 제스처 → 오디오 컨텍스트를 켠 뒤 미리듣기(첫 음 무음 방지).
-    await Tone.start(); preview(track, r);
+    await Tone.start(); preview(track, sr);
     markDirty();
   });
 }
@@ -1019,8 +1099,10 @@ function stampNoteDrag() {
   refreshTrackCells(t);
 }
 function noteDragMove(e) {
-  const at = cellAt(e.clientX, e.clientY, noteDrag.track);
-  if (!at) return; // 격자 밖·스크롤바 위 → 마지막 위치 유지
+  const hitAt = cellAt(e.clientX, e.clientY, noteDrag.track);
+  if (!hitAt) return; // 격자 밖·스크롤바 위 → 마지막 위치 유지
+  // 스냅: 끌어서 조성 밖 줄로 가면 가장 가까운 조성 줄에 미리보기/놓기
+  const at = noteDrag.track.type === "melody" && scaleSnap ? { r: snapRow(hitAt.r), c: hitAt.c } : hitAt;
   // 반박자 활성(splitOn)이면 칸 오른쪽 절반=반칸 위치로 → 반박자 단위 미리보기. 아니면 한 칸.
   let half = false;
   if (splitOn()) {
@@ -1428,6 +1510,8 @@ function serialize() {
     barBeats,
     zoom: zoomIdx,   // 가로 줌 단계(뷰 상태) — 공유 링크엔 안 담김
     zoomV: zoomHIdx, // 세로 줌 단계(뷰 상태)
+    scaleRoot,       // 조성 근음(0=C…11=B) — 곡 내용(공유 v8에도 담김)
+    scaleType,       // 조성 종류(SCALE_LIST id, "none"=끔)
     sounds: soundLib.map((s) => ({ ...s })), // 커스텀 소리 라이브러리
     tracks: tracks.map((t) => ({
       type: t.type,
@@ -1462,6 +1546,10 @@ function deserialize(data) {
   zoomHIdx = Math.max(0, Math.min(ZOOM_HEIGHTS.length - 1, data.zoomV ?? 2)); // 세로 줌 복원(뷰)
   zoomH = ZOOM_HEIGHTS[zoomHIdx];
   updateZoomUI(); updateZoomVUI();
+  // 조성 복원(옛 곡엔 없음 → 끔). render() 전에 정해야 첫 그리기부터 행 색이 맞는다.
+  scaleRoot = ((Number(data.scaleRoot) || 0) % 12 + 12) % 12;
+  scaleType = SCALE_LIST.some((s) => s.id === data.scaleType) ? data.scaleType : "none";
+  updateScaleUI();
   steps = bars * barCells();
   if (beatInput) beatInput.value = beatUnit;
   if (barInput) barInput.value = barBeats;
@@ -1973,14 +2061,16 @@ function packGrid(bytes, grid) {
   if (nb > 0) bytes.push(cur << (8 - nb));
 }
 
-// 버전 6: 반칸(32분음표) 격자 추가. (v1~v5 링크도 decodeShare가 계속 연다)
+// 버전 8: bars 뒤에 조성(근음 1B + 스케일 인덱스 1B). (v1~v7 링크도 decodeShare가 계속 연다)
 // 원시 바이트(base64 전)를 돌려준다 — 공유 URL 만들 때 필요하면 gzip으로 압축한다.
 function encodeShareBytes(name, data) {
   const bytes = [];
-  bytes.push(7);
+  bytes.push(8);
   pushName(bytes, name);
   bytes.push(Math.max(0, Math.min(255, data.bpm || 120)));
   bytes.push(data.bars);
+  bytes.push(((Number(data.scaleRoot) || 0) % 12 + 12) % 12);                       // v8: 조성 근음
+  bytes.push(Math.max(0, SCALE_LIST.findIndex((s) => s.id === (data.scaleType || "none")))); // v8: 스케일 인덱스
 
   // 소리 라이브러리
   const sounds = data.sounds || [];
@@ -2023,10 +2113,17 @@ function decodeShareBytes(b) {
   });
 
   const ver = b[i++];
-  if (![1, 2, 3, 4, 5, 6, 7].includes(ver)) throw new Error("알 수 없는 공유 버전");
+  if (![1, 2, 3, 4, 5, 6, 7, 8].includes(ver)) throw new Error("알 수 없는 공유 버전");
   const name = readName();
   const bpm = b[i++];
   const bars = b[i++];
+  // v8: 조성. 그 전 링크는 조성 끔. 모르는 스케일 인덱스(미래 버전)도 끔으로.
+  let scaleRoot = 0, scaleType = "none";
+  if (ver >= 8) {
+    scaleRoot = b[i++] % 12;
+    const sc = SCALE_LIST[b[i++]];
+    scaleType = sc ? sc.id : "none";
+  }
   const steps = bars * 16; // 공유 코덱은 4/4·16칸 마디를 가정(박자 n×m은 링크에 안 담김)
   // 멜로디 줄 수: v4부터 음역이 넓어졌다(37줄). 그 전 링크는 13줄로 읽고 makeTrackObj가 음이름으로 옮긴다.
   const melodyRows = ver >= 4 ? MELODY_NOTES.length : LEGACY_MELODY_NOTES.length;
@@ -2084,7 +2181,7 @@ function decodeShareBytes(b) {
       tracks.push({ type, instrument, name: tname, muted, params, grid });
     }
   }
-  return { name, bpm, bars, sounds, tracks };
+  return { name, bpm, bars, scaleRoot, scaleType, sounds, tracks };
 }
 
 // 공유 모달
@@ -2099,11 +2196,42 @@ const modalBody = document.getElementById("modalBody");
 // t=칸(16분음표) 인덱스(0부터), h=true면 반칸(반박자). 트랙: instrument(기본악기 piano/synth/pluck/bass/
 // guitar/wind) 또는 type:"drums", 또는 sound(=sounds에 정의한 프리셋 이름). sounds=커스텀 신스 프리셋(선택).
 const DRUM_ALIASES = { "킥": "킥", kick: "킥", bd: "킥", "스네어": "스네어", snare: "스네어", sd: "스네어", "하이햇": "하이햇", hat: "하이햇", hihat: "하이햇", hh: "하이햇" };
+// 조성 표기를 관대하게 받는다(AI가 흔히 쓰는 "A minor"·"Bb"·"Am"·"minor pentatonic"·한글 이름).
+const SCALE_ALIASES = {
+  none: "none", off: "none",
+  major: "major", maj: "major", ionian: "major",
+  minor: "minor", min: "minor", m: "minor", aeolian: "minor", naturalminor: "minor",
+  majorpentatonic: "majPenta", majpenta: "majPenta", pentatonic: "majPenta", majpentatonic: "majPenta",
+  minorpentatonic: "minPenta", minpenta: "minPenta", minpentatonic: "minPenta",
+  blues: "blues", dorian: "dorian",
+  harmonicminor: "harmMinor", harmminor: "harmMinor",
+};
+const FLAT_TO_SHARP = { Db: "C#", Eb: "D#", Gb: "F#", Ab: "G#", Bb: "A#", Cb: "B", Fb: "E" };
+function parseScaleName(v) {
+  const k = String(v == null ? "" : v).replace(/[\s_\-]/g, "");
+  if (!k) return null;
+  if (SCALE_ALIASES[k.toLowerCase()]) return SCALE_ALIASES[k.toLowerCase()];
+  const byId = SCALE_LIST.find((s) => s.id.toLowerCase() === k.toLowerCase());
+  if (byId) return byId.id;
+  const byKo = SCALE_LIST.find((s) => s.name.replace(/\s/g, "") === k);
+  return byKo ? byKo.id : null;
+}
+// "A" · "Bb" · "F#" · "A minor" · "Am" → { root(0~11)|null, scaleHint(문자열|"") }
+function parseKeyName(v) {
+  const m = /^\s*([A-Ga-g])([#b♯♭]?)\s*(.*)$/.exec(String(v == null ? "" : v));
+  if (!m) return { root: null, scaleHint: "" };
+  let nm = m[1].toUpperCase() + (m[2] === "♯" ? "#" : m[2] === "♭" ? "b" : m[2]);
+  if (FLAT_TO_SHARP[nm]) nm = FLAT_TO_SHARP[nm];
+  const root = NOTE_NAMES.indexOf(nm);
+  return { root: root < 0 ? null : root, scaleHint: m[3].trim() };
+}
 function songToJSON() {
   const s = activeSession();
   const d = serialize();
   // steps = 칸 수(=t의 최댓값+1). 정보용 힌트 — 불러오기는 이 값을 무시하고 bars×beatUnit×barBeats로 다시 계산한다.
-  const out = { name: s ? s.name : "곡", bpm: d.bpm, bars: d.bars, beatUnit: d.beatUnit, barBeats: d.barBeats, steps: d.bars * d.beatUnit * d.barBeats, sounds: (d.sounds || []).map((x) => ({ ...x })), tracks: [] };
+  // key/scale은 조성이 켜져 있을 때만 적는다(끔이면 생략 = 기본).
+  const keyPart = d.scaleType && d.scaleType !== "none" ? { key: NOTE_NAMES[d.scaleRoot || 0], scale: d.scaleType } : {};
+  const out = { name: s ? s.name : "곡", bpm: d.bpm, bars: d.bars, beatUnit: d.beatUnit, barBeats: d.barBeats, steps: d.bars * d.beatUnit * d.barBeats, ...keyPart, sounds: (d.sounds || []).map((x) => ({ ...x })), tracks: [] };
   for (const t of d.tracks) {
     const rows = t.type === "drums" ? DRUM_ROWS : MELODY_NOTES;
     const notes = [];
@@ -2122,13 +2250,26 @@ function songToJSON() {
   return out;
 }
 // report(선택): 넘기면 배치/무시된 노트를 집계한다 — 조용히 삼키지 않고 AI·사용자에게 피드백.
-//   report = { placed, bad:[{track,n}], oob:[{track,n,t}] }  (bad=모르는 음이름, oob=칸 범위 밖 t)
+//   report = { placed, bad:[{track,n}], oob:[{track,n,t}], warnings?:[문자열] }  (bad=모르는 음이름, oob=칸 범위 밖 t)
 function friendlyToData(obj, report) {
   const bpm = Math.max(40, Math.min(220, Math.round(obj.bpm || 120)));
   const bars = Math.max(1, Math.round(obj.bars || 2));
   const beatUnit = Math.max(1, Math.round(obj.beatUnit || 4));
   const barBeats = Math.max(1, Math.round(obj.barBeats || 4));
   const steps = bars * beatUnit * barBeats;
+  // 조성: key("A"/"Bb"/"A minor"/"Am") + scale("minor"/"장조"…). key에 스케일이 붙어 오면 scale이 없을 때 그걸 쓴다.
+  // 모르는 값은 끔으로 두고 경고에 남긴다(음 배치엔 영향 없음 — 조성은 하이라이트·스냅용).
+  const warn = (msg) => { if (report && report.warnings) report.warnings.push(msg); };
+  let scaleRoot = 0, scaleType = "none";
+  if (obj.key != null || obj.scale != null) {
+    const pk = parseKeyName(obj.key);
+    if (obj.key != null && pk.root == null) warn(`key "${obj.key}" 인식 실패 → 조성 끔`);
+    const scaleSrc = obj.scale != null ? obj.scale : pk.scaleHint;
+    const st = scaleSrc ? parseScaleName(scaleSrc) : (pk.root != null ? "major" : null); // 키만 있으면 장조로
+    if (scaleSrc && !st) warn(`scale "${scaleSrc}" 인식 실패 → 조성 끔`);
+    if (pk.root != null && st) { scaleRoot = pk.root; scaleType = st; }
+    else if (obj.key == null && st) { scaleType = st; } // scale만 있으면 근음 C
+  }
   const srcSounds = Array.isArray(obj.sounds) ? obj.sounds : [];
   const sounds = srcSounds.map((x) => ({ id: genSoundId(), ...defaultParams(), ...x }));
   const idByName = {};
@@ -2155,24 +2296,37 @@ function friendlyToData(obj, report) {
     else instrument = t.instrument || "piano";
     return { type: isDrums ? "drums" : "melody", instrument, name: tname, muted: !!t.muted, volume: Number(t.volume) || 0, reverb: !!t.reverb, grid, half };
   });
-  return { bpm, bars, beatUnit, barBeats, sounds, tracks };
+  return { bpm, bars, beatUnit, barBeats, scaleRoot, scaleType, sounds, tracks };
 }
 // 상태를 바꾸지 않고 곡 JSON을 검증(dry-run). AI가 불러오기 전에 유효성·드롭 여부를 확인하는 용도.
-//   반환 { ok, placed, dropped, badNames:[..], oob:[{track,n,t}..], steps, errors:[..] }
+//   반환 { ok, placed, dropped, badNames:[..], oob:[{track,n,t}..], steps, key, scale, offScale, warnings:[..], errors:[..] }
+//   offScale = 조성이 켜져 있을 때 조성 밖 멜로디 음 수(배치는 되지만 조성과 안 맞을 수 있음 — AI 자기 점검용)
 function validateFriendlyJSON(obj) {
   const errors = [];
-  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return { ok: false, placed: 0, dropped: 0, badNames: [], oob: [], steps: 0, errors: ["곡 객체(JSON)가 아닙니다"] };
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return { ok: false, placed: 0, dropped: 0, badNames: [], oob: [], steps: 0, key: null, scale: "none", offScale: 0, warnings: [], errors: ["곡 객체(JSON)가 아닙니다"] };
   if (!Array.isArray(obj.tracks)) errors.push("tracks 배열이 필요합니다");
-  const report = { placed: 0, bad: [], oob: [] };
-  let steps = 0;
-  try { const d = friendlyToData(obj, report); steps = d.bars * d.beatUnit * d.barBeats; }
+  const report = { placed: 0, bad: [], oob: [], warnings: [] };
+  let steps = 0, key = null, scale = "none", offScale = 0;
+  try {
+    const d = friendlyToData(obj, report);
+    steps = d.bars * d.beatUnit * d.barBeats;
+    scale = d.scaleType;
+    if (scale !== "none") {
+      key = NOTE_NAMES[d.scaleRoot];
+      const scSteps = SCALE_LIST.find((s) => s.id === scale).steps;
+      const inSc = (nm) => scSteps.includes((pitchClassOf(nm) - d.scaleRoot + 12) % 12); // 전역 조성 상태와 무관하게 이 곡 기준으로
+      for (const t of d.tracks) if (t.type === "melody")
+        for (let r = 0; r < t.grid.length; r++) if (!inSc(MELODY_NOTES[r]))
+          for (let c = 0; c < steps; c++) { if (t.grid[r][c]) offScale++; if (t.half[r][c]) offScale++; }
+    }
+  }
   catch (e) { errors.push(e.message); }
   const badNames = [...new Set(report.bad.map((b) => b.n))];
-  return { ok: errors.length === 0, placed: report.placed, dropped: report.bad.length + report.oob.length, badNames, oob: report.oob, steps, errors };
+  return { ok: errors.length === 0, placed: report.placed, dropped: report.bad.length + report.oob.length, badNames, oob: report.oob, steps, key, scale, offScale, warnings: report.warnings, errors };
 }
 // 불러온 곡을 새 세션으로 담고 연다. 배치/무시 집계 리포트를 반환(호출부가 사용자에게 안내).
 function loadFriendlyJSON(obj) {
-  const report = { placed: 0, bad: [], oob: [] };
+  const report = { placed: 0, bad: [], oob: [], warnings: [] };
   const data = friendlyToData(obj, report);
   const sess = { id: genId(), name: String(obj.name || "불러온 곡").slice(0, 60), updatedAt: Date.now(), data };
   sessions.unshift(sess);
@@ -2218,6 +2372,7 @@ function openJsonModal() {
         if (rep.oob.length) parts.push(`${rep.oob.length}개 칸 범위 초과`);
         msg += `, ${dropped}개 무시 (${parts.join(", ")})`;
       }
+      if (rep.warnings && rep.warnings.length) msg += ` · ${rep.warnings.join(" · ")}`; // 조성 인식 실패 등
       showToast(msg);
     }
     catch (e) { showToast("불러오기 실패: " + e.message); }
@@ -3066,10 +3221,13 @@ function musikMakerInfo() {
     drums: DRUM_ROWS.slice(),                    // ["하이햇","스네어","킥"] (kick/snare/hihat/hh 별칭 허용)
     instruments: BUILTIN.slice(),                // 내장 악기(track.instrument)
     waves: WAVE_LIST.slice(),                    // 커스텀 소리 파형(pulse 포함)
+    // 조성(선택): 곡 최상위 "key"(근음, "A"/"Bb"/"A minor") + "scale"(아래 id). 조성 밖 줄은 어둡게 보이고 스냅 대상.
+    keys: NOTE_NAMES.slice(),
+    scales: SCALE_LIST.map((s) => ({ id: s.id, name: s.name, steps: s.steps })),
     presets: INSTRUMENT_PRESETS.map((p) => ({ name: p.name, params: p.p })),
     api: {
       discover: "musikMakerInfo()",
-      validate: "validateFriendlyJSON(obj) → {ok,placed,dropped,badNames,oob,steps,errors}  (상태 안 바꿈)",
+      validate: "validateFriendlyJSON(obj) → {ok,placed,dropped,badNames,oob,steps,key,scale,offScale,warnings,errors}  (상태 안 바꿈)",
       load: "loadFriendlyJSON(obj) → 새 곡으로 열고 {placed,bad,oob} 리포트",
       verify: "await renderActiveSongStats() → {durationSec,peak,rms,clippedSamples,silent,tracks}  (귀 없이 소리 확인)",
       exportJSON: "songToJSON() → 지금 곡을 friendly JSON으로",
@@ -3267,7 +3425,7 @@ async function importFromHash() {
     if (mz) bytes = await gunzipBytes(bytes); // 압축 링크는 먼저 푼다
     const d = decodeShareBytes(bytes);
     const s = { id: genId(), name: d.name || "공유받은 곡", updatedAt: Date.now(),
-      data: { bpm: d.bpm, bars: d.bars, sounds: d.sounds || [], tracks: d.tracks } };
+      data: { bpm: d.bpm, bars: d.bars, scaleRoot: d.scaleRoot, scaleType: d.scaleType, sounds: d.sounds || [], tracks: d.tracks } };
     sessions.unshift(s);
     persistSessions();
     history.replaceState(null, "", location.pathname); // 주소창의 코드 정리

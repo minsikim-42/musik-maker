@@ -7,7 +7,7 @@
   <!-- 소리 엔진: Tone.js (Web Audio API 위에서 악기·타이밍·재생을 다룸) -->
   <script src="https://unpkg.com/tone@14.8.49/build/Tone.js"></script>
   <!-- ?v= 는 배포마다 올린다: 브라우저·GitHub Pages 캐시로 옛 버전이 남는 것을 막는다 -->
-  <link rel="stylesheet" href="style.css?v=102" />
+  <link rel="stylesheet" href="style.css?v=104" />
 </head>
 <body>
   <!-- 왼쪽에서 밀려나오는 세션(내 곡) 목록 + 메뉴 -->
@@ -80,6 +80,13 @@
     <label class="beat-field">마디 <span class="hint">(몇 박)</span>
       <input id="barNum" type="number" min="1" max="16" value="4" />
     </label>
+    <label class="scale-field">조성 <span class="hint">(조성 밖 줄은 어둡게)</span>
+      <div class="scale-row">
+        <select id="scaleType" title="스케일(조성 종류)"></select>
+        <select id="scaleRoot" title="근음(으뜸음)"></select>
+        <button id="scaleSnap" type="button" title="켜면 조성 밖 줄에 찍은 음이 가장 가까운 조성 음으로 붙습니다">🧲 스냅 ○</button>
+      </div>
+    </label>
 
     <button id="addTrack">＋ 트랙 추가</button>
     <button id="share">🔗 공유</button>
@@ -120,6 +127,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=102"></script>
+  <script src="app.js?v=104"></script>
 </body>
 </html>

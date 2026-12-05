@@ -37,6 +37,22 @@
 - **화음**: 같은 `t`에 여러 음을 넣으면 동시에 울린다.
 - **모르는 음이름·범위 밖 `t`는 조용히 삼키지 않는다.** 불러오면 "N개 배치, M개 무시(…)" 리포트가 뜬다 → 자기 실수를 즉시 확인할 것.
 
+## 조성(키·스케일) — 넣어 두는 것을 권장
+
+곡 최상위에 **`"key"`**(근음)와 **`"scale"`**(종류)을 주면, 화면에서 **조성 밖 줄은 어둡게·근음 줄은 파랗게** 보인다.
+사람이 이어서 편집할 때 조성에 맞는 음을 찾기 쉽고, `🧲 스냅`을 켜면 조성 밖에 찍은 음이 가장 가까운 조성 음으로 붙는다.
+
+```json
+{ "name": "던전", "bpm": 112, "bars": 4, "key": "D", "scale": "minor", "tracks": [ ... ] }
+```
+
+- `key`: `"A"` · `"F#"` · `"Bb"`(플랫은 샵으로 바뀜). `"A minor"`·`"Am"`처럼 스케일을 붙여 써도 된다. key만 있으면 장조.
+- `scale`: `major`(장조) · `minor`(단조) · `majPenta`(장조 5음계) · `minPenta`(단조 5음계) · `blues` · `dorian` · `harmMinor`(화성 단조) · `none`.
+  `"minor pentatonic"`·`"harmonic minor"`·`"장조"`·`"단조"` 같은 표기도 받는다.
+- **조성은 음 배치를 바꾸지 않는다**(하이라이트·스냅용). 조성 밖 음도 그대로 찍힌다 — 경과음·이끈음은 정상이다.
+- 인식 못 한 key/scale은 조성 끔으로 두고 리포트에 경고가 뜬다.
+- **자기 점검**: `validateFriendlyJSON(obj).offScale` = 조성 밖 멜로디 음 수. 의도치 않게 크면 음을 잘못 고른 것이다.
+
 ## 악기 고르기
 
 - **내장 악기**(트랙에 `"instrument"`): `piano` · `synth` · `pluck` · `bass` · `guitar` · `wind`(클라리넷).
@@ -62,13 +78,13 @@
 
 ```js
 validateFriendlyJSON(obj)
-// → { ok, placed, dropped, badNames:[], oob:[], steps, errors:[] }
+// → { ok, placed, dropped, badNames:[], oob:[], steps, key, scale, offScale, warnings:[], errors:[] }
 ```
 
 실제로 새 곡으로 불러오려면:
 
 ```js
-loadFriendlyJSON(obj)   // 새 세션으로 담고 연다. { placed, bad, oob } 리포트 반환
+loadFriendlyJSON(obj)   // 새 세션으로 담고 연다. { placed, bad, oob, warnings } 리포트 반환
 ```
 
 소리 품질(피크·하드클리핑)은 `Tone.Offline`로 오프라인 렌더해 파형을 재서 확인한다(자세한 방법 `CLAUDE.md`).

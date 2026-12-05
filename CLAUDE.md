@@ -77,6 +77,7 @@ git add -A && git commit -m "..." && git push
 | 화면 그리기 | `render` `renderTrack` `enableDragScroll` `enableCellTap` `noteAt` | 트랙 DOM. 헤더+격자. 탭=노트 찍기, 라벨 클릭=그 음 미리듣기 |
 | 편집 모드 | `editMode` `setEditMode` (`body.locked`) | **시작은 잠금.** `✏️ 편집`을 켜야 노트·트랙 수정 가능(실수 편집 방지). 재생·스크롤·공유·저장·음소거는 잠금에도 허용 |
 | 가로·세로 줌 | `ZOOM_WIDTHS` `zoomW` `zoomStep` · `ZOOM_HEIGHTS` `zoomH` `zoomVStep` `splitOn` `SPLIT_MIN` | 칸 너비/높이 조절(뷰 상태). `zoomW>=SPLIT_MIN`이면 **반칸(32분음표) 넣기 활성**(`.zoomed`, 가운데 분할선) |
+| 조성(키·스케일) ★ | `SCALE_LIST` `scaleRoot` `scaleType` `setScale` `inScale` `snapRow` `scaleSnap` `updateScaleUI` | FL식 **스케일 하이라이트**: 멜로디 줄을 `.in-scale`(밝게)/`.off-scale`(어둡게)/`.root-row`(근음, 파랗게)로 칠함(조성 켜지면 `black-key` 대신). **🧲 스냅**(선택)=새 음 놓기·단일 노트 드래그 때 조성 밖 줄→가장 가까운 조성 줄(같은 거리면 낮은 음). 조성은 곡 내용(저장·공유 v8·JSON), 스냅은 편집 도구라 `localStorage`(`musik-maker.scaleSnap`). 선택이동(블록)엔 스냅 미적용 |
 | 노트 이동 모드(선택이동) | `enterMoveMode` `exitMoveMode` `moveDown/Move/Up` `applyDragAt` `moveNudge` `finalizeSelection` `stampBlock` `selectAllInMove` `edgeTick` | 트랙별 `✥ 선택이동` — 사각 범위 선택 → 드래그/화살표 이동, 가장자리 자동 스크롤, 확인/취소. 밖으로 밀린 노트는 잘림. `mvHalf`로 1노트↔반박자 단위 |
 | 단일 노트 드래그 | (enableCellTap 안 `noteDrag*`) | 이동 모드 아니어도 **기존 노트를 눌러 드래그하면 그 노트만** 옮김(미리보기 `.note-target`) |
 | 재생 | `playFrom` `togglePlay` `pausePlayback` `rebuildSequence` `highlightColumn` `updateTimeline` `setPlayhead` `markPlayheadColumn` `showEditMarker` `markEditColumn` | `Transport`+`Sequence`로 스텝을 돌며 전 트랙 동시 울림. **재생/정지(=일시정지) 버튼 하나**(아래) |
@@ -127,12 +128,12 @@ git add -A && git commit -m "..." && git push
 
 ### 세션 (곡 하나)
 ```js
-{ id, name, updatedAt, data }   // localStorage: "musik-maker.sessions" 배열, 활성 id "musik-maker.activeId", "musik-maker.syncScroll"
+{ id, name, updatedAt, data }   // localStorage: "musik-maker.sessions" 배열, 활성 id "musik-maker.activeId", "musik-maker.syncScroll", "musik-maker.scaleSnap"
 ```
 `data` = 곡 내용(저장 대상, `serialize`):
 ```js
-{ bpm, bars, beatUnit, barBeats, zoom, zoomV, sounds:[sound,...], tracks:[trackData,...] }
-// zoom/zoomV=줌 단계(뷰). beatUnit/barBeats=박자(n×m).
+{ bpm, bars, beatUnit, barBeats, zoom, zoomV, scaleRoot, scaleType, sounds:[sound,...], tracks:[trackData,...] }
+// zoom/zoomV=줌 단계(뷰). beatUnit/barBeats=박자(n×m). scaleRoot=조성 근음(0=C…11=B), scaleType=SCALE_LIST id("none"=끔, 옛 곡엔 없음→끔).
 ```
 
 ### 소리 — `data.sounds` / 런타임 `soundLib`
@@ -175,13 +176,16 @@ git add -A && git commit -m "..." && git push
 
 - 서버 없이 곡을 **URL 해시**에 담는다. 격자가 불리언이라 **비트 패킹**. 짧으면 `#song=<base64url>`(무압축),
   길면(>1200자) **gzip**(브라우저 `CompressionStream`) `#songz=`로 링크를 확 줄인다.
-- **버전 7**(현재, `encodeShare`가 항상 씀):
-  `[7][곡이름][bpm][bars] [소리수]{ [이름][음색7B] } [트랙수]{ [instr][muted][volume][reverb][이름][격자비트][반칸비트] }`.
+- **버전 8**(현재, `encodeShare`가 항상 씀):
+  `[8][곡이름][bpm][bars][조성근음][스케일idx] [소리수]{ [이름][음색7B] } [트랙수]{ [instr][muted][volume][reverb][이름][격자비트][반칸비트] }`.
+  - **v8 조성**: 근음 1B(0~11) + 스케일 1B(`SCALE_LIST` 인덱스, 0=끔). **⚠ `SCALE_LIST`는 순서가 곧 코덱 값 → 새 스케일은 맨 뒤에만 추가.**
+    모르는 인덱스(미래 링크)는 끔으로 연다.
   - **음색 7바이트 = 파형1 + ADSR4 + 컷오프1 + 볼륨1**(`q8`/`dq8` 양자화). **⚠ 확장 신스 파라미터(필터/이펙트/모듈레이션/디튠)는
     공유 코덱에 안 담긴다** — 링크로 받으면 그 값들은 기본값(0/중립). localStorage 세션엔 전부 저장됨(`serialize`).
   - 트랙 `instr`: 0~5=기본 악기(`BUILTIN`), 200=드럼, 100+idx=`sounds[idx]`. `volume`·`muted`·`reverb` 각 1바이트.
   - 멜로디 줄 수: v4+ = 37, v1~v3 = 13. **v6 반칸**: `grid` 뒤에 같은 크기 `half` 격자를 이어 붙임. **v7 잔향**: `reverb` 1바이트.
-- **하위호환**: `decodeShare`가 v1~v7 모두 처리(v5 이하 `half=null`, v6 이하 `reverb=false`). 구버전 custom·13줄 멜로디는 `makeTrackObj`가 마이그레이션.
+- **하위호환**: `decodeShare`가 v1~v8 모두 처리(v5 이하 `half=null`, v6 이하 `reverb=false`, v7 이하 조성 끔). 구버전 custom·13줄 멜로디는 `makeTrackObj`가 마이그레이션.
+  `importFromHash`는 디코드 결과를 data로 **필드를 골라 담으므로**, 코덱에 새 곡 필드를 넣으면 거기에도 추가할 것(조성 때 실제로 필요했음).
   **포맷을 또 바꾸면 버전 바이트를 올리고 옛 디코드를 남길 것.**
 - 링크 접속 시 `importFromHash`가 그 곡을 **새 세션으로 담고** 열고, 주소창 코드는 `history.replaceState`로 정리.
 
@@ -196,6 +200,7 @@ git add -A && git commit -m "..." && git push
 {
   "name": "곡 이름", "bpm": 120, "bars": 2, "beatUnit": 4, "barBeats": 4,
   "steps": 32,   // 내보내기에만 붙는 정보용 힌트(=t 최댓값+1). 불러오기는 무시하고 다시 계산
+  "key": "A", "scale": "minor",   // 조성(선택). 끔이면 내보내기에서 생략. 하이라이트·스냅용 — 음 배치엔 영향 없음
   "sounds": [ /* 커스텀 소리(신스/샘플) 객체 그대로. 선택 */ ],
   "tracks": [
     { "instrument": "piano",              // 멜로디: piano|synth|pluck|bass|guitar|wind, 또는 "sound":"<소리이름>"
@@ -213,8 +218,10 @@ git add -A && git commit -m "..." && git push
   넣고 트랙에서 `"sound":"<그 소리 name>"`으로 참조. **오디오 샘플의 실제 오디오는 JSON에 안 담긴다**(파라미터만).
 - **조용히 삼키지 않는다**: `loadFriendlyJSON`은 `{ placed, bad:[{track,n}], oob:[{track,n,t}] }` 리포트를 반환하고, 모달은
   "음 N개 배치, M개 무시(음이름 X종 인식 실패, Y개 칸 범위 초과)" 토스트를 띄운다 → **AI가 자기 실수를 즉시 인지**.
-- **`validateFriendlyJSON(obj)` = 상태를 안 바꾸는 dry-run 검증**. `{ ok, placed, dropped, badNames, oob, steps, errors }` 반환.
-  AI가 불러오기 전 유효성·드롭 여부를 확인하는 용도(세션·소리·격자를 만들지 않음).
+- **`validateFriendlyJSON(obj)` = 상태를 안 바꾸는 dry-run 검증**. `{ ok, placed, dropped, badNames, oob, steps, key, scale, offScale, warnings, errors }` 반환.
+  AI가 불러오기 전 유효성·드롭 여부를 확인하는 용도(세션·소리·격자를 만들지 않음). `offScale`=조성 밖 멜로디 음 수(곡 자체 조성 기준, 전역 상태 무관).
+- **조성 표기는 관대하게**(`parseKeyName`/`parseScaleName`): `"A minor"`·`"Am"`·`"Bb"`(→A#)·`"minor pentatonic"`·`"장조"` 등. key만 있으면 장조,
+  scale만 있으면 근음 C. 인식 실패는 조성 끔 + `report.warnings`(모달 토스트에도 표시).
 - 곡을 코드로 만들어 검증할 때: `validateFriendlyJSON(obj)`로 먼저 점검하거나, `loadFriendlyJSON(obj)`를 직접 호출, 또는 모달 textarea에 붙여 "불러오기".
 
 ---
@@ -261,6 +268,8 @@ git add -A && git commit -m "..." && git push
 - [x] 드럼 폴리포닉 원샷 · **신디사이저 대폭 확장**(필터·이펙트·모듈레이션+프리셋 8종) · **가로·세로 줌 + 반칸(32분음표)**
 - [x] **박자 n×m(박자선·마디선)** · **편집 모드(잠금)** · **노트 이동 모드(선택이동) + 단일 노트 드래그** · **재생/정지=일시정지** · 수동 저장 · **JSON 내보내기/불러오기(AI용, 드롭 리포트+dry-run 검증)** · **MIDI 내보내기/불러오기(표준 SMF)**
 - [x] **레트로/칩튠 팩**(`pulse` 파형+듀티, `delay`(에코) FX, 프리셋 5종) · **AI 프로그램 API**(`musikMakerInfo` 발견 + `renderActiveSongStats` 귀 없는 수치 검증) · **AI용 스펙/예제 파일**(`AGENTS.md`·`schema/`·`examples/`)
+- [x] **조성(키·스케일) 하이라이트 + 🧲 스냅**(FL·Song Maker 참고, 공유 v8·JSON `key`/`scale`)
+- [ ] (다음 후보 — 타 앱 비교 분석 결과) Undo/Redo+단축키 · 코드 스탬프(조성 위에서 클릭 한 번에 화음) · 고스트 노트(다른 트랙 음 흐리게) · 노트 길이 · 패턴+배치(BeepBox식) · Web MIDI 키보드 입력 · JSON `chords`→자동 반주
 - [ ] ⚙️ 환경설정(왼쪽 메뉴 잠금 표시) · (더 크게) 기기 간 진짜 동기화 = 서버/계정 필요 · 멀티샘플 · 정식 오선지(음표 길이·쉼표·빔)
 - [ ] (알아둘 한계) **확장 신스 파라미터(필터·이펙트·모듈레이션·`pulseWidth`·`delay`·디튠)·줌은 공유 코덱에 안 담김** — 세션·JSON엔 온전. 링크에 담으려면 코덱 버전 올려야(wave는 append라 이미 담김)
 

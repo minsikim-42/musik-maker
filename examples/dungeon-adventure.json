@@ -5,6 +5,8 @@
   "beatUnit": 4,
   "barBeats": 4,
   "steps": 64,
+  "key": "D",
+  "scale": "minor",
   "sounds": [
     {
       "name": "리드",

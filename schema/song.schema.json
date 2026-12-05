@@ -16,6 +16,16 @@
       "type": "integer",
       "description": "정보용 힌트(= bars × beatUnit × barBeats). 불러오기는 이 값을 무시하고 다시 계산한다. t는 0 ~ steps-1."
     },
+    "key": {
+      "type": "string",
+      "description": "조성 근음(선택). 'A', 'F#', 'Bb'(플랫은 샵으로 변환). 'A minor'·'Am'처럼 스케일을 붙여도 된다(scale이 없을 때 사용). key만 있으면 장조. 인식 못 하면 조성 끔 + 경고. 조성은 화면 하이라이트·스냅용이며 음 배치에는 영향 없음.",
+      "examples": ["C", "A", "F#", "Bb", "A minor", "Am"]
+    },
+    "scale": {
+      "type": "string",
+      "description": "조성 종류(선택). 아래 id 외에 'major'/'minor'/'minor pentatonic'/'harmonic minor'/'장조'/'단조' 같은 표기도 받는다. 'none'=끔.",
+      "examples": ["none", "major", "minor", "majPenta", "minPenta", "blues", "dorian", "harmMinor"]
+    },
     "sounds": {
       "type": "array",
       "description": "곡 전용 커스텀 신스. 트랙에서 \"sound\":\"<이 소리의 name>\"으로 참조한다. 선택.",
