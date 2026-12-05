@@ -448,8 +448,13 @@ function triggerTrack(track, col, time) {
   if (track.half) playCellsAt(track, track.half, col, time + HALF_STEP()); // 반칸 노트는 32분음표 뒤에
 }
 
+// r = 행 번호, 또는 (멜로디) 행 번호 배열 = 화음을 동시에 미리듣기(코드 스탬프).
 function preview(track, r) {
   if (Tone.context.state !== "running") return;
+  if (Array.isArray(r)) {
+    if (track.type !== "drums") track.synth.poly.triggerAttackRelease(r.map((i) => MELODY_NOTES[i]), track.synth.noteDur || "16n");
+    return;
+  }
   const rows = track.type === "drums" ? DRUM_ROWS : MELODY_NOTES;
   if (track.type === "drums") {
     const s = track.synth;
@@ -937,9 +942,10 @@ const SCALE_LIST = [
   { id: "none",      name: "조성 끔",   steps: null },
   { id: "major",     name: "장조",      steps: [0, 2, 4, 5, 7, 9, 11] },
   { id: "minor",     name: "단조",      steps: [0, 2, 3, 5, 7, 8, 10] },
-  { id: "majPenta",  name: "장조 5음계", steps: [0, 2, 4, 7, 9] },
-  { id: "minPenta",  name: "단조 5음계", steps: [0, 3, 5, 7, 10] },
-  { id: "blues",     name: "블루스",    steps: [0, 3, 5, 6, 7, 10] },
+  // chordParent: 7음이 아닌 스케일은 '한 칸 건너 쌓기'가 안 되므로 화음은 부모 7음 스케일에서 만든다(코드 스탬프).
+  { id: "majPenta",  name: "장조 5음계", steps: [0, 2, 4, 7, 9], chordParent: "major" },
+  { id: "minPenta",  name: "단조 5음계", steps: [0, 3, 5, 7, 10], chordParent: "minor" },
+  { id: "blues",     name: "블루스",    steps: [0, 3, 5, 6, 7, 10], chordParent: "minor" },
   { id: "dorian",    name: "도리안",    steps: [0, 2, 3, 5, 7, 9, 10] },
   { id: "harmMinor", name: "화성 단조", steps: [0, 2, 3, 5, 7, 8, 11] },
 ];
@@ -996,6 +1002,67 @@ if (scaleSnapBtn) scaleSnapBtn.addEventListener("click", () => {
   showToast(scaleSnap ? "스냅 켜짐 — 조성 밖 줄에 찍으면 가장 가까운 조성 음으로 붙습니다" : "스냅 꺼짐");
 });
 updateScaleUI();
+
+// ── 코드 스탬프: 빈 칸을 한 번 누르면 그 음을 근음으로 화음을 통째로 찍는다(FL Chord stamp 방식) ──
+// 화음을 음 하나씩 맞춰 찍는 건 초보자에게 가장 어려운 부분이라서. 조성이 켜져 있으면 '스케일 음을 한 칸씩 건너'
+// 쌓아(다이어토닉) 저절로 조성에 맞는 장/단/감화음이 되고, 꺼져 있으면 장3화음·속7화음으로 쌓는다.
+// 편집 도구 설정이라 곡이 아니라 브라우저에 저장한다(스냅과 같음). 드럼·노트 드래그·선택이동엔 적용 안 함.
+const CHORD_MODES = [
+  { id: "single", name: "단음" },
+  { id: "triad",  name: "3화음" },
+  { id: "seventh", name: "7화음" },
+  { id: "power",  name: "파워(1·5)" },
+  { id: "octave", name: "옥타브" },
+];
+const LS_CHORD = "musik-maker.chordMode";
+let chordMode = CHORD_MODES.some((m) => m.id === lsGet(LS_CHORD)) ? lsGet(LS_CHORD) : "single";
+// 화음을 쌓을 7음 스케일(근음 기준 반음 목록). 조성 끔이면 null.
+function chordScaleSteps() {
+  const sc = SCALE_LIST.find((s) => s.id === scaleType);
+  if (!sc || !sc.steps) return null;
+  if (sc.steps.length === 7) return sc.steps;
+  const parent = SCALE_LIST.find((s) => s.id === sc.chordParent);
+  return parent ? parent.steps : null;
+}
+// 근음 대비 반음 간격 목록(근음=0). 근음이 조성 밖이거나 조성 끔이면 장3화음/속7화음.
+function chordOffsets(rootNoteName) {
+  if (chordMode === "power") return [0, 7];
+  if (chordMode === "octave") return [0, 12];
+  if (chordMode !== "triad" && chordMode !== "seventh") return [0];
+  const n = chordMode === "seventh" ? 4 : 3;
+  const steps = chordScaleSteps();
+  const deg = steps ? steps.indexOf((pitchClassOf(rootNoteName) - scaleRoot + 12) % 12) : -1;
+  if (deg < 0) return [0, 4, 7, 10].slice(0, n);
+  const offs = [];
+  for (let k = 0; k < n; k++) {
+    const idx = deg + 2 * k; // 스케일 음을 한 칸씩 건너뛴다(1·3·5·7도)
+    offs.push(steps[idx % 7] + 12 * Math.floor(idx / 7) - steps[deg]);
+  }
+  return offs;
+}
+// 근음 행 r에서 찍을 행 목록(근음 먼저). 행 0이 가장 높은 음이라 위로 쌓으면 r - 반음.
+// 맨 위(C6)를 넘는 음은 한 옥타브 내려 자리바꿈으로 넣는다(화음이 잘려 나가지 않게). 겹치면 한 번만.
+function chordRows(r) {
+  const out = [];
+  for (const s of chordOffsets(MELODY_NOTES[r])) {
+    let row = r - s;
+    while (row < 0) row += 12;
+    if (row < MELODY_NOTES.length && !out.includes(row)) out.push(row);
+  }
+  return out;
+}
+const chordModeSel = document.getElementById("chordMode");
+if (chordModeSel) {
+  CHORD_MODES.forEach((m) => chordModeSel.appendChild(Object.assign(document.createElement("option"), { value: m.id, textContent: m.name })));
+  chordModeSel.value = chordMode;
+  chordModeSel.addEventListener("change", () => {
+    chordMode = CHORD_MODES.some((m) => m.id === chordModeSel.value) ? chordModeSel.value : "single";
+    lsSet(LS_CHORD, chordMode);
+    if (chordMode === "single") showToast("단음 — 한 번에 한 음씩 찍습니다");
+    else showToast(`${chordModeSel.selectedOptions[0].textContent} — 빈 칸을 누르면 그 음 위로 화음이 한 번에 찍힙니다` +
+      (scaleOn() || chordMode === "power" || chordMode === "octave" ? "" : " (조성을 켜면 조성에 맞게 쌓아요)"));
+  });
+}
 
 const TAP_SLOP = 12; // 이 픽셀 이내로 움직인 손뗌은 탭으로 본다(스크롤/드래그와 구분).
 const HOLD_MS = 600; // 기존 노트를 이만큼 '길게 눌러야' 드래그 이동(수정)이 켜진다(실수 이동 방지).
@@ -1057,13 +1124,17 @@ function enableCellTap(grid, track) {
     const useHalf = splitOn() && (t.x >= rect.left + rect.width / 2);
     // 스냅이 켜져 있으면 조성 밖 줄에 찍은 음을 가장 가까운 조성 음 줄로 옮겨 놓는다(가로 위치는 그대로).
     const sr = track.type === "melody" && scaleSnap ? snapRow(r) : r;
-    const target = (track.cellEls[sr] && track.cellEls[sr][c]) || cell;
+    // 코드 스탬프: 멜로디면 근음(sr) 위로 화음 행들을 함께 찍는다(단음 모드면 [sr] 하나). 반칸이면 화음 전체가 반칸.
+    const rowsToSet = track.type === "melody" ? chordRows(sr) : [sr];
     const arr = useHalf ? track.half : track.grid;
-    arr[sr][c] = true;
-    target.classList.toggle(useHalf ? "half-on" : "on", true);
+    for (const row of rowsToSet) {
+      arr[row][c] = true;
+      const target = (track.cellEls[row] && track.cellEls[row][c]) || (row === r ? cell : null);
+      if (target) target.classList.toggle(useHalf ? "half-on" : "on", true);
+    }
     showEditMarker(c); // 찍은 칸이 플레이바 어디인지 별도 표식(재생 핸들은 안 옮김)
     // pointerup은 사용자 제스처 → 오디오 컨텍스트를 켠 뒤 미리듣기(첫 음 무음 방지).
-    await Tone.start(); preview(track, sr);
+    await Tone.start(); preview(track, rowsToSet.length > 1 ? rowsToSet : sr);
     markDirty();
   });
 }

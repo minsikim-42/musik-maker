@@ -78,6 +78,7 @@ git add -A && git commit -m "..." && git push
 | 편집 모드 | `editMode` `setEditMode` (`body.locked`) | **시작은 잠금.** `✏️ 편집`을 켜야 노트·트랙 수정 가능(실수 편집 방지). 재생·스크롤·공유·저장·음소거는 잠금에도 허용 |
 | 가로·세로 줌 | `ZOOM_WIDTHS` `zoomW` `zoomStep` · `ZOOM_HEIGHTS` `zoomH` `zoomVStep` `splitOn` `SPLIT_MIN` | 칸 너비/높이 조절(뷰 상태). `zoomW>=SPLIT_MIN`이면 **반칸(32분음표) 넣기 활성**(`.zoomed`, 가운데 분할선) |
 | 조성(키·스케일) ★ | `SCALE_LIST` `scaleRoot` `scaleType` `setScale` `inScale` `snapRow` `scaleSnap` `updateScaleUI` | FL식 **스케일 하이라이트**: 멜로디 줄을 `.in-scale`(밝게)/`.off-scale`(어둡게)/`.root-row`(근음, 파랗게)로 칠함(조성 켜지면 `black-key` 대신). **🧲 스냅**(선택)=새 음 놓기·단일 노트 드래그 때 조성 밖 줄→가장 가까운 조성 줄(같은 거리면 낮은 음). 조성은 곡 내용(저장·공유 v8·JSON), 스냅은 편집 도구라 `localStorage`(`musik-maker.scaleSnap`). 선택이동(블록)엔 스냅 미적용 |
+| 코드 스탬프 ★ | `CHORD_MODES` `chordMode` `chordScaleSteps` `chordOffsets` `chordRows` | 컨트롤 바 `화음`(단음/3화음/7화음/파워/옥타브). **빈 칸 탭 한 번에 그 음(스냅 후)을 근음으로 화음을 통째로 찍음**(멜로디만, 반칸이면 화음 전체 반칸, `preview`에 행 배열로 동시 미리듣기). 조성 켜짐=**스케일 음을 한 칸씩 건너 쌓기**(다이어토닉: C장조 D→Dm, 화성단조 E→E). 5음계·블루스는 `SCALE_LIST.chordParent`(장/단조)에서 쌓음. 조성 끔·근음이 조성 밖=장3화음/속7화음. C6 위로 넘는 음은 한 옥타브 내려 자리바꿈. 편집 도구라 `localStorage`(`musik-maker.chordMode`). 노트 드래그·선택이동엔 미적용 |
 | 노트 이동 모드(선택이동) | `enterMoveMode` `exitMoveMode` `moveDown/Move/Up` `applyDragAt` `moveNudge` `finalizeSelection` `stampBlock` `selectAllInMove` `edgeTick` | 트랙별 `✥ 선택이동` — 사각 범위 선택 → 드래그/화살표 이동, 가장자리 자동 스크롤, 확인/취소. 밖으로 밀린 노트는 잘림. `mvHalf`로 1노트↔반박자 단위 |
 | 단일 노트 드래그 | (enableCellTap 안 `noteDrag*`) | 이동 모드 아니어도 **기존 노트를 눌러 드래그하면 그 노트만** 옮김(미리보기 `.note-target`) |
 | 재생 | `playFrom` `togglePlay` `pausePlayback` `rebuildSequence` `highlightColumn` `updateTimeline` `setPlayhead` `markPlayheadColumn` `showEditMarker` `markEditColumn` | `Transport`+`Sequence`로 스텝을 돌며 전 트랙 동시 울림. **재생/정지(=일시정지) 버튼 하나**(아래) |
@@ -128,7 +129,7 @@ git add -A && git commit -m "..." && git push
 
 ### 세션 (곡 하나)
 ```js
-{ id, name, updatedAt, data }   // localStorage: "musik-maker.sessions" 배열, 활성 id "musik-maker.activeId", "musik-maker.syncScroll", "musik-maker.scaleSnap"
+{ id, name, updatedAt, data }   // localStorage: "musik-maker.sessions" 배열, 활성 id "musik-maker.activeId", "musik-maker.syncScroll", "musik-maker.scaleSnap", "musik-maker.chordMode"
 ```
 `data` = 곡 내용(저장 대상, `serialize`):
 ```js
@@ -269,7 +270,8 @@ git add -A && git commit -m "..." && git push
 - [x] **박자 n×m(박자선·마디선)** · **편집 모드(잠금)** · **노트 이동 모드(선택이동) + 단일 노트 드래그** · **재생/정지=일시정지** · 수동 저장 · **JSON 내보내기/불러오기(AI용, 드롭 리포트+dry-run 검증)** · **MIDI 내보내기/불러오기(표준 SMF)**
 - [x] **레트로/칩튠 팩**(`pulse` 파형+듀티, `delay`(에코) FX, 프리셋 5종) · **AI 프로그램 API**(`musikMakerInfo` 발견 + `renderActiveSongStats` 귀 없는 수치 검증) · **AI용 스펙/예제 파일**(`AGENTS.md`·`schema/`·`examples/`)
 - [x] **조성(키·스케일) 하이라이트 + 🧲 스냅**(FL·Song Maker 참고, 공유 v8·JSON `key`/`scale`)
-- [ ] (다음 후보 — 타 앱 비교 분석 결과) Undo/Redo+단축키 · 코드 스탬프(조성 위에서 클릭 한 번에 화음) · 고스트 노트(다른 트랙 음 흐리게) · 노트 길이 · 패턴+배치(BeepBox식) · Web MIDI 키보드 입력 · JSON `chords`→자동 반주
+- [x] **코드 스탬프**(클릭 한 번에 조성 맞춤 화음)
+- [ ] (다음 후보 — 타 앱 비교 분석 결과) Undo/Redo+단축키 · 고스트 노트(다른 트랙 음 흐리게) · 노트 길이 · 패턴+배치(BeepBox식) · Web MIDI 키보드 입력 · JSON `chords`→자동 반주
 - [ ] ⚙️ 환경설정(왼쪽 메뉴 잠금 표시) · (더 크게) 기기 간 진짜 동기화 = 서버/계정 필요 · 멀티샘플 · 정식 오선지(음표 길이·쉼표·빔)
 - [ ] (알아둘 한계) **확장 신스 파라미터(필터·이펙트·모듈레이션·`pulseWidth`·`delay`·디튠)·줌은 공유 코덱에 안 담김** — 세션·JSON엔 온전. 링크에 담으려면 코덱 버전 올려야(wave는 append라 이미 담김)
 
