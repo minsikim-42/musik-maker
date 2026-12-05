@@ -707,6 +707,25 @@ updateGhostUI();
 function render() {
   tracksEl.innerHTML = "";
   for (const track of tracks) tracksEl.appendChild(renderTrack(track));
+  // 트랙 목록 맨 아래에도 '＋ 트랙 추가'(GarageBand·BandLab처럼 — 마지막 트랙 다음이 새 트랙을 찾는 자리)
+  const addBottom = document.createElement("button");
+  addBottom.className = "add-track-bottom";
+  addBottom.type = "button";
+  addBottom.textContent = "＋ 트랙 추가";
+  addBottom.addEventListener("click", () => {
+    if (!editMode) { hintLocked(); return; } // CSS 잠금은 마우스만 막는다 — Tab+Enter 우회 방지
+    addTrack("melody");
+    // 새 트랙 머리(이름·악기)가 고정 상단바 바로 아래 보이게. scrollIntoView는 트랙이 화면보다 길면
+    // 머리를 상단바 뒤에 숨기므로 직접 계산한다. 이미 보이면 화면을 흔들지 않는다.
+    const last = [...tracksEl.querySelectorAll(".track")].pop();
+    const sticky = document.querySelector(".topsticky");
+    if (last) {
+      const offset = (sticky ? sticky.getBoundingClientRect().height : 0) + 8;
+      const top = last.getBoundingClientRect().top;
+      if (top < offset || top > innerHeight - 120) window.scrollBy({ top: top - offset, behavior: "smooth" });
+    }
+  });
+  tracksEl.appendChild(addBottom);
   scheduleGhosts();             // 새 칸 요소에 고스트 다시 칠하기
   prevPlayheadCol = -1;         // 셀이 새로 그려졌으니 노란 열 다시 칠한다
   if (typeof markPlayheadColumn === "function") markPlayheadColumn();
@@ -1034,7 +1053,7 @@ function setEditMode(on) {
   document.body.classList.toggle("locked", !editMode);
   editBtn.classList.toggle("active", editMode);
   editBtn.textContent = editMode ? "✏️ 편집 중" : "✏️ 편집";
-  editBtn.title = editMode ? "편집 모드 켜짐 — 눌러서 잠급니다" : "편집 모드 꺼짐 — 눌러서 수정 허용";
+  editBtn.title = editMode ? "편집 모드 켜짐 — 눌러서 잠급니다 (E)" : "편집 모드 꺼짐 — 눌러서 수정 허용 (E)";
   if (!editMode && moveMode) exitMoveMode(false); // 잠그면 진행 중인 이동 모드는 취소
 }
 editBtn.addEventListener("click", () => setEditMode(!editMode));
@@ -1229,6 +1248,7 @@ if (chordModeSel) {
   chordModeSel.addEventListener("change", () => {
     chordMode = CHORD_MODES.some((m) => m.id === chordModeSel.value) ? chordModeSel.value : "single";
     lsSet(LS_CHORD, chordMode);
+    updateControlsSummary();
     if (chordMode === "single") showToast("단음 — 한 번에 한 음씩 찍습니다");
     else showToast(`${chordModeSel.selectedOptions[0].textContent} — 빈 칸을 누르면 그 음 위로 화음이 한 번에 찍힙니다` +
       (scaleOn() || chordMode === "power" || chordMode === "octave" ? "" : " (조성을 켜면 조성에 맞게 쌓아요)"));
@@ -1873,6 +1893,7 @@ function deserialize(data) {
   render();
   rebuildSequence();
   playheadStep = 0; playing = false; pausedStep = -1; updateTimeline(); hideEditMarker(); // 곡을 열면 재생 위치는 처음으로
+  updateControlsSummary(); // 접힌 곡 설정 요약도 이 곡 값으로
   loading = false;
 }
 
@@ -1909,6 +1930,7 @@ function markDirty() {
   if (loading) return;
   dirty = true;
   updateSaveButton();
+  updateControlsSummary(); // 접힌 곡 설정의 한 줄 요약(템포·박자·조성)
   scheduleGhosts(); // 음이 바뀌었으면 다른 트랙의 고스트도 갱신
   historyTouch(); // 실행 취소 기록(잠깐 뒤에 한 번에 — 슬라이더 드래그 같은 연속 변경은 한 단계로 묶임)
 }
@@ -2057,6 +2079,7 @@ function historyApply(fromSnap, toSnap) {
     playheadStep = Math.min(ph, steps - 1); updateTimeline(); updateTransportButtons();
   }
   dirty = true; updateSaveButton(); // 되돌린 결과도 '저장 안 된 변경'(저장본과 같아졌더라도 안전하게 저장 유도)
+  updateControlsSummary(); // 빠른 경로는 markDirty를 안 거친다 — 접힌 요약의 템포·조성이 옛 값으로 남지 않게
 }
 function canHistoryEdit() {
   if (!editMode) { hintLocked(); return false; }
@@ -2106,13 +2129,26 @@ function isTypingTarget(el) {
   return el.tagName === "INPUT" && !["range", "checkbox", "radio", "button"].includes(el.type);
 }
 document.addEventListener("keydown", (e) => {
-  if (isTypingTarget(e.target)) return;
+  if (isTypingTarget(e.target)) return; // 입력창 안의 Esc(이름 변경 취소 등)는 그 입력창 처리기가 쓴다
+  if (e.key === "Escape" && !e.isComposing) { // 창·드로어 닫기(✕와 같음)
+    if (!modal.hidden) { closeModal(); return; }
+    if (drawer.classList.contains("open")) { closeDrawer(); return; }
+  }
   if (!modal.hidden || drawer.classList.contains("open")) return;
   const mod = e.ctrlKey || e.metaKey;
   const k = (e.key || "").toLowerCase();
   if (mod && !e.altKey && k === "z") { e.preventDefault(); if (e.shiftKey) historyRedo(); else historyUndo(); return; }
   if (mod && !e.altKey && !e.shiftKey && k === "y") { e.preventDefault(); historyRedo(); return; }
   if (mod && !e.altKey && !e.shiftKey && k === "s") { e.preventDefault(); if (saveBtn) saveBtn.click(); return; }
+  // ?=단축키 도움말, E=편집 모드 토글. 한글 입력 상태에서도 되게 e.code(물리 키)로 본다.
+  // ?는 배열마다 물리 키가 달라(독일식=Shift+ß) 글자(e.key)로도 받는다.
+  if (!mod && !e.altKey && (e.key === "?" || (e.shiftKey && e.code === "Slash"))) { e.preventDefault(); openShortcutsModal(); return; }
+  if (!mod && !e.altKey && !e.shiftKey && e.code === "KeyE" && !e.repeat) {
+    e.preventDefault();
+    setEditMode(!editMode);
+    showToast(editMode ? "✏️ 편집 모드 켜짐" : "🔒 편집 모드 꺼짐(잠금)");
+    return;
+  }
   if (!mod && !e.altKey && e.code === "Space") {
     e.preventDefault(); // 페이지 스크롤 방지
     if (e.repeat) return;
@@ -2373,7 +2409,36 @@ bpmNum.addEventListener("input", () => {
 });
 bpmNum.addEventListener("change", () => setBpm(bpmNum.value));
 // 트랙 추가: 일단 만들고, 사운드(악기·드럼)는 트랙에서 고른다
-document.getElementById("addTrack").addEventListener("click", () => addTrack("melody"));
+document.getElementById("addTrack").addEventListener("click", () => {
+  if (!editMode) { hintLocked(); return; } // CSS 잠금은 마우스만 막는다 — Tab+Enter 우회 방지
+  addTrack("melody");
+});
+
+// ── 곡 설정 패널 접기/펼치기 ─────────────────────────────────
+// 템포·박자·조성·화음은 곡 초반에 정하고 나면 거의 안 바꾸는데 화면 위쪽을 크게 차지한다(특히 모바일).
+// Song Maker·BeepBox처럼 필요할 때만 펼치고, 접으면 한 줄 요약(♩ 120 · 4박×4칸 · C 장조…)만 보인다.
+// 보기 설정이라 브라우저에 저장. 처음엔 넓은 화면만 펼친다.
+const LS_CONTROLS = "musik-maker.controlsOpen";
+const controlsEl = document.getElementById("controls");
+const controlsToggle = document.getElementById("controlsToggle");
+const controlsSummary = document.getElementById("controlsSummary");
+let controlsOpen = lsGet(LS_CONTROLS) != null ? lsGet(LS_CONTROLS) === "1" : window.innerWidth >= 700;
+function updateControlsSummary() {
+  if (!controlsSummary) return;
+  const sc = SCALE_LIST.find((s) => s.id === scaleType);
+  const parts = [`♩ ${bpm.value}`, `${barBeats}박×${beatUnit}칸`, `${bars}마디`, scaleOn() && sc ? `${NOTE_NAMES[scaleRoot]} ${sc.name}` : "조성 끔"];
+  const cm = CHORD_MODES.find((m) => m.id === chordMode);
+  if (cm && chordMode !== "single") parts.push(cm.name);
+  controlsSummary.textContent = parts.join(" · ");
+}
+function setControlsOpen(open) {
+  controlsOpen = !!open;
+  if (controlsEl) controlsEl.classList.toggle("collapsed", !controlsOpen);
+  if (controlsToggle) controlsToggle.setAttribute("aria-expanded", String(controlsOpen));
+  updateControlsSummary();
+}
+if (controlsToggle) controlsToggle.addEventListener("click", () => { setControlsOpen(!controlsOpen); lsSet(LS_CONTROLS, controlsOpen ? "1" : "0"); });
+setControlsOpen(controlsOpen);
 document.getElementById("newSong").addEventListener("click", () => newSong(true));
 
 // ── 트랙 고정(모든 트랙 가로 이동을 함께) ──────────────────────
@@ -2400,7 +2465,7 @@ syncBtn.addEventListener("click", () => {
 updateSyncBtn();
 
 // ══════════════════════════════════════════════════════════════
-//  왼쪽 드로어 + 앞으로 추가할 기능
+//  왼쪽 드로어 + 도구 메뉴
 // ══════════════════════════════════════════════════════════════
 // action이 있으면 실제로 동작하는 항목(잠금 아님), tag만 있으면 준비 중.
 const MENU = [
@@ -2411,6 +2476,7 @@ const MENU = [
   { ico: "🎼", name: "오선지 악보 보기", action: () => { closeDrawer(); openScoreModal(); } },
   { ico: "📋", name: "JSON 내보내기/불러오기 (AI용)", action: () => { closeDrawer(); openJsonModal(); } },
   { ico: "🎵", name: "MIDI 내보내기/불러오기", action: () => { closeDrawer(); openMidiModal(); } },
+  { ico: "⌨️", name: "단축키·조작법 (?)", action: () => { closeDrawer(); openShortcutsModal(); } },
 ];
 
 
@@ -3280,6 +3346,61 @@ async function openShareModal() {
   modal.hidden = false;
 }
 function closeModal() { modal.hidden = true; sampleEditorOpenId = null; }
+
+// 단축키·조작법 도움말 — 기능이 늘며 '숨은 조작'(길게 눌러 끌기, 더블클릭 등)이 많아져 한곳에 모아 보여 준다.
+function openShortcutsModal() {
+  modalTitle.textContent = "⌨️ 단축키 · 조작법";
+  modalBody.innerHTML = "";
+  const sections = [
+    ["키보드", true, [
+      ["Space", "재생 / 정지(일시정지)"],
+      ["Ctrl/⌘ + Z", "실행 취소"],
+      [["Ctrl/⌘ + Shift + Z", "Ctrl + Y"], "다시 실행"],
+      ["Ctrl/⌘ + S", "저장"],
+      ["E", "편집 모드 켜기/끄기"],
+      ["?", "이 도움말"],
+      ["Esc", "창 · 메뉴 닫기"],
+    ]],
+    ["마우스 · 터치 (편집 모드에서)", false, [
+      ["빈 칸 누르기", "음 찍기 — 화음 모드면 화음을 통째로"],
+      ["음 누르기", "그 음 지우기"],
+      ["음을 길게 누른 뒤 끌기", "그 음만 옮기기"],
+      ["✥ 선택이동", "범위를 골라 한꺼번에 옮기기"],
+    ]],
+    ["언제나", false, [
+      ["빈 곳을 끌기", "격자 스크롤(가로=시간, 세로=음 높이)"],
+      ["마디 번호(눈금) 누르기", "재생 위치를 그 마디로"],
+      ["음 이름 누르기", "그 음 미리 듣기"],
+      ["트랙 이름 더블클릭", "이름 변경"],
+      ["볼륨 슬라이더 더블클릭", "0dB로 되돌리기"],
+      ["🔇 / 🎧", "음소거 / 솔로(이 트랙만 듣기)"],
+    ]],
+  ];
+  for (const [title, isKey, rows] of sections) {
+    const h = document.createElement("div");
+    h.className = "synth-section";
+    h.textContent = title;
+    modalBody.appendChild(h);
+    const tbl = document.createElement("table");
+    tbl.className = "keys-table";
+    for (const [k, v] of rows) {
+      const tr = document.createElement("tr");
+      const kd = document.createElement("td");
+      // 같은 기능의 키가 여럿이면 kbd를 나눠 둔다 — 좁은 화면에선 조합 사이에서 줄이 바뀌게
+      if (isKey) (Array.isArray(k) ? k : [k]).forEach((kk, i) => {
+        if (i) kd.append(" ");
+        kd.appendChild(Object.assign(document.createElement("kbd"), { textContent: kk }));
+      });
+      else kd.textContent = k;
+      const vd = document.createElement("td");
+      vd.textContent = v;
+      tr.append(kd, vd);
+      tbl.appendChild(tr);
+    }
+    modalBody.appendChild(tbl);
+  }
+  modal.hidden = false;
+}
 
 // ── 신디사이저: 소리 관리자 + 음색 편집기 ─────────────────────
 const WAVE_LABEL = { sine: "사인 ∿", triangle: "삼각 △", square: "사각 ⊓", sawtooth: "톱니 ◺", pulse: "펄스 ⊔" };

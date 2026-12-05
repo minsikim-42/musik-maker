@@ -85,10 +85,10 @@ git add -A && git commit -m "..." && git push
 | 단일 노트 드래그 | (enableCellTap 안 `noteDrag*`) | 이동 모드 아니어도 **기존 노트를 눌러 드래그하면 그 노트만** 옮김(미리보기 `.note-target`) |
 | 재생 | `playFrom` `togglePlay` `pausePlayback` `rebuildSequence` `highlightColumn` `updateTimeline` `setPlayhead` `markPlayheadColumn` `showEditMarker` `markEditColumn` `seekTo` `followPlayhead` | `Transport`+`Sequence`로 스텝을 돌며 전 트랙 동시 울림. **재생/정지(=일시정지) 버튼 하나**(아래). **📍 재생 따라가기**(타임라인 옆, 기본 켜짐, `musik-maker.follow`): 재생 칸이 격자 화면 밖이면 왼쪽 가까이로 '페이지 넘김'. 격자를 직접 휠/누르면 `FOLLOW_PAUSE_MS`(2초) 멈춤 |
 | 실행 취소/다시 실행 ★ | `undoHist` `historyTouch` `historyCommit` `historyReset` `historySnapshot` `historyApply` `historyUndo` `historyRedo` | **스냅샷 스택**(최대 100). 변경 지점에 코드를 심지 않고 `markDirty`→350ms 뒤 `historyCommit`이 현재 상태를 찍어 직전과 다르면 한 단계로 쌓음 → 모든 편집이 자동 기록, 슬라이더 드래그는 한 단계. **새 pointerdown이 대기 중 변경을 먼저 확정**(빠른 연속 탭도 각각 한 단계). 선택이동·노트 드래그 중엔 기록 보류. 스냅샷=`serialize()`−줌, 격자는 켜진 칸 번호 문자열(`histPackGrid`), 샘플 오디오는 `historyAudio`(id→dataURL)로 빼서 복사 안 함. 적용: 트랙 구성·소리·박자가 같으면 **격자만 교체(신스·재생 유지)**, 다르면 `deserialize`(줌·스크롤·재생 위치 유지). `openSession`마다 초기화. 잠금·선택이동 중엔 막음 |
-| 키보드 단축키 | `isTypingTarget` (document keydown) | **Space**=재생/정지 · **Ctrl/⌘+Z**=취소 · **Ctrl/⌘+Shift+Z / Ctrl+Y**=다시 · **Ctrl/⌘+S**=저장. 텍스트 입력·select·모달·드로어 열림이면 가로채지 않음. Space는 포커스된 버튼을 blur(두 번 토글 방지) |
+| 키보드 단축키 | `isTypingTarget` (document keydown) `openShortcutsModal` | **Space**=재생/정지 · **Ctrl/⌘+Z**=취소 · **Ctrl/⌘+Shift+Z / Ctrl+Y**=다시 · **Ctrl/⌘+S**=저장 · **E**=편집 모드 토글 · **?**=단축키·조작법 도움말(드로어 메뉴에도) · **Esc**=모달·드로어 닫기. 텍스트 입력·select에선 가로채지 않음(입력창 안 Esc는 그 입력창 몫), 모달·드로어 열림이면 Esc 말고는 무시. E·?는 한글 입력 상태에서도 되게 `e.code`(물리 키)로, ?는 배열 차이 때문에 `e.key==="?"`도. Space는 포커스된 버튼을 blur(두 번 토글 방지). **단축키를 추가하면 `openShortcutsModal` 표에도 적을 것** |
 | 세션 저장소 | `serialize` `deserialize` `newSong` `openSession` `saveActive` `markDirty` `updateSaveButton` `deleteSession` `renameSession` | 곡=세션을 localStorage에. **수동 저장**(`markDirty`는 표시만, `저장` 버튼이 `saveActive`) |
-| 컨트롤 배선 | `setBpm` `changeBars` `setBeatUnit` `setBarBeats` `syncTracksHorizontally` | 재생/템포/박자(박·마디)/트랙추가/공유/🔒트랙고정/줌. **곡 길이(마디)는 격자 오른쪽 끝 ＋/－** (`changeBars`) |
-| 드로어+메뉴 | `MENU` `openDrawer` `showToast` | 왼쪽 "내 곡" 목록 + 기능 메뉴 |
+| 컨트롤 배선 | `setBpm` `changeBars` `setBeatUnit` `setBarBeats` `syncTracksHorizontally` · `setControlsOpen` `updateControlsSummary` | 재생/템포/박자(박·마디)/트랙추가/공유/🔒트랙고정/줌. **곡 길이(마디)는 격자 오른쪽 끝 ＋/－** (`changeBars`). **곡 설정 패널 접기**(Song Maker·BeepBox식): 접으면 한 줄 요약(`♩ 120 · 4박×4칸 · 4마디 · C 장조 · 3화음`)만. 뷰 설정 `musik-maker.controlsOpen`(없으면 폭 ≥700만 펼침). 요약은 `markDirty`·`deserialize`·`historyApply`·화음 변경에서 갱신. **트랙 목록 맨 아래 `＋ 트랙 추가`**(`.add-track-bottom`, `render`가 매번 붙임 → 새 트랙 머리가 상단바 아래 보이게 스크롤). 트랙 추가 버튼 둘 다 JS에서도 `editMode` 확인(CSS 잠금은 마우스만 막아 Tab+Enter로 우회됨) |
+| 드로어+메뉴 | `MENU` `openDrawer` `closeDrawer` `showToast` | 왼쪽 "내 곡" 목록 + "도구" 메뉴(JSON·MIDI·WAV·악보·단축키 도움말 등) |
 | 링크 공유 | `encodeShare` `decodeShare` `gzipBytes` `openShareModal` `importFromHash` | 곡을 URL에 비트패킹(길면 gzip `#songz=`) |
 | JSON(AI용) ★ | `songToJSON` `friendlyToData` `validateFriendlyJSON` `loadFriendlyJSON` `openJsonModal` · `parseChordSymbol` `parseChordTimeline` `accompNotes` `ACCOMP_PATTERNS` | 곡을 **음이름 목록 JSON**으로 주고받기(AI가 곡을 읽고 쓰기 쉬움. 드롭 리포트+dry-run 검증). **`chords`+트랙 `pattern`=자동 반주 생성**. 아래 전용 섹션 |
 | AI 프로그램 API ★ | `musikMakerInfo` `renderActiveSongStats` | AI/에이전트가 **직접 만들 필요 없이** 곡을 완성하는 루프: 발견(`musikMakerInfo`=악기·드럼·파형·프리셋·API 목록) → 검증 → 불러오기 → **귀 없는 수치 검증**(`renderActiveSongStats`=오프라인 렌더 peak/rms/clip/트랙별 음수) → 내보내기. 문서는 `AGENTS.md`, 스키마 `schema/song.schema.json`, 예제 `examples/dungeon-adventure.json` |
@@ -97,7 +97,7 @@ git add -A && git commit -m "..." && git push
 | 오선지 악보 | `buildScoreSVG` `openScoreModal` `noteToStaff` `scoreToPng` | 격자를 5선 악보(SVG)로 + PNG 저장(멜로디만) |
 | 시작 | (하단) | localStorage 로드 → 해시 임포트 or 지난 곡 or 새 곡 |
 
-`index.html`: **sticky 상단바**(햄버거·제목 · `저장`·`편집`·`재생`·`트랙고정`·가로/세로 줌) + 타임라인 · 컨트롤 바(템포·박·마디·트랙추가·공유) · `#tracks` · `#moveBar`(이동 툴바) · `#drawer` · `#modal`(공유·소리·악보 공용) · `#toast`.
+`index.html`: **sticky 상단바**(햄버거·제목 · `저장`·`편집`·`재생`·↶↷·`트랙고정`·가로/세로 줌) + 타임라인(📍따라가기) · **곡 설정 패널 `#controls`**(접기 막대 `#controlsToggle`+요약 `#controlsSummary`+공유 / 본문 `#controlsBody`: 템포·박·마디·조성·화음·고스트·트랙추가) · `#tracks`(맨 아래 `＋ 트랙 추가`) · `#moveBar`(이동 툴바) · `#drawer` · `#modal`(공유·소리·악보 공용) · `#toast`.
 
 ---
 
@@ -133,7 +133,7 @@ git add -A && git commit -m "..." && git push
 
 ### 세션 (곡 하나)
 ```js
-{ id, name, updatedAt, data }   // localStorage: "musik-maker.sessions" 배열, 활성 id "musik-maker.activeId", "musik-maker.syncScroll", "musik-maker.scaleSnap", "musik-maker.chordMode", "musik-maker.ghost", "musik-maker.follow"
+{ id, name, updatedAt, data }   // localStorage: "musik-maker.sessions" 배열, 활성 id "musik-maker.activeId", "musik-maker.syncScroll", "musik-maker.scaleSnap", "musik-maker.chordMode", "musik-maker.ghost", "musik-maker.follow", "musik-maker.controlsOpen"
 ```
 `data` = 곡 내용(저장 대상, `serialize`):
 ```js
@@ -284,6 +284,7 @@ git add -A && git commit -m "..." && git push
 - [x] **레트로/칩튠 팩**(`pulse` 파형+듀티, `delay`(에코) FX, 프리셋 5종) · **AI 프로그램 API**(`musikMakerInfo` 발견 + `renderActiveSongStats` 귀 없는 수치 검증) · **AI용 스펙/예제 파일**(`AGENTS.md`·`schema/`·`examples/`)
 - [x] **조성(키·스케일) 하이라이트 + 🧲 스냅**(FL·Song Maker 참고, 공유 v8·JSON `key`/`scale`)
 - [x] **코드 스탬프**(클릭 한 번에 조성 맞춤 화음) · **실행 취소/다시 실행 + 키보드 단축키**(Space·Ctrl/⌘+Z·Shift+Z·Y·S) · **고스트 노트** · **JSON `chords`+`pattern` 자동 반주**
+- [x] **UI 편의(GarageBand·BandLab·FL·BeepBox·Song Maker 참고)**: 트랙 헤더 정리(`⋯` 메뉴)·🎧솔로·트랙 복제·트랙 색 · 마디 번호 눈금자·📍재생 따라가기·hover 줄/열 강조 · 곡 설정 접기(한 줄 요약)·하단 `＋ 트랙 추가`·단축키 도움말(`?`)·`E`=편집·Esc 닫기
 - [ ] (다음 후보 — 타 앱 비교 분석 결과) 노트 길이 · 패턴+배치(BeepBox식) · Web MIDI 키보드 입력 · JSON 로마 숫자 코드(I–V–vi–IV)
 - [ ] ⚙️ 환경설정(왼쪽 메뉴 잠금 표시) · (더 크게) 기기 간 진짜 동기화 = 서버/계정 필요 · 멀티샘플 · 정식 오선지(음표 길이·쉼표·빔)
 - [ ] (알아둘 한계) **확장 신스 파라미터(필터·이펙트·모듈레이션·`pulseWidth`·`delay`·디튠)·줌은 공유 코덱에 안 담김** — 세션·JSON엔 온전. 링크에 담으려면 코덱 버전 올려야(wave는 append라 이미 담김)

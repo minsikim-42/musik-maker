@@ -7,7 +7,7 @@
   <!-- 소리 엔진: Tone.js (Web Audio API 위에서 악기·타이밍·재생을 다룸) -->
   <script src="https://unpkg.com/tone@14.8.49/build/Tone.js"></script>
   <!-- ?v= 는 배포마다 올린다: 브라우저·GitHub Pages 캐시로 옛 버전이 남는 것을 막는다 -->
-  <link rel="stylesheet" href="style.css?v=110" />
+  <link rel="stylesheet" href="style.css?v=114" />
 </head>
 <body>
   <!-- 왼쪽에서 밀려나오는 세션(내 곡) 목록 + 메뉴 -->
@@ -19,7 +19,7 @@
     <button id="newSong" class="new-song">＋ 새 곡</button>
     <div id="sessionList" class="session-list"><!-- JS가 채운다 --></div>
 
-    <div class="menu-section-title">앞으로 추가할 기능</div>
+    <div class="menu-section-title">도구</div>
     <nav id="menuList" class="menu-list"><!-- JS가 채운다 --></nav>
     <p class="drawer-foot">곡은 💾 저장 버튼을 눌러야 이 브라우저에 저장됩니다.</p>
   </div>
@@ -38,7 +38,7 @@
       <!-- 항상 위에 고정되는 재생 조작 -->
       <div class="transport">
         <button id="saveSong">💾 저장됨</button>
-        <button id="editMode" title="편집 모드 — 켜야 노트/트랙을 수정할 수 있습니다">✏️ 편집</button>
+        <button id="editMode" title="편집 모드 — 켜야 노트/트랙을 수정할 수 있습니다 (E)">✏️ 편집</button>
         <button id="playHere" title="재생(다시 누르면 일시정지 — 위치를 유지해 이어서 재생) · Space">▶ 재생</button>
         <!-- 재생 뒤에 둔다: 좁은 화면에서 재생 버튼이 밀려 잘리지 않게 -->
         <div class="undo-ctl">
@@ -73,7 +73,16 @@
     </div>
   </div>
 
-  <section class="controls">
+  <!-- 곡 설정: 접으면 한 줄 요약만(Song Maker·BeepBox처럼 설정은 필요할 때만 펼침 — 격자를 더 넓게 보게) -->
+  <section class="controls" id="controls">
+    <div class="controls-bar">
+      <button id="controlsToggle" class="controls-toggle" type="button" aria-expanded="true" aria-controls="controlsBody"
+        title="곡 설정(템포·박자·조성·화음) 펼치기/접기">
+        <span class="ct-chev" aria-hidden="true"></span><span class="ct-title">곡 설정</span><span id="controlsSummary" class="ct-summary"></span>
+      </button>
+      <button id="share">🔗 공유</button>
+    </div>
+    <div class="controls-body" id="controlsBody">
     <label>템포 (BPM)
       <div class="tempo-row">
         <input id="bpmNum" type="number" min="40" max="220" value="120" />
@@ -103,7 +112,7 @@
     <!-- 뷰 설정이라 편집 잠금과 무관(label 밖에 둔다) -->
     <button id="ghostBtn" type="button" title="다른 멜로디 트랙의 음을 옅은 띠로 겹쳐 보여 줍니다(맞물림 확인용)">👻 고스트 ○</button>
     <button id="addTrack">＋ 트랙 추가</button>
-    <button id="share">🔗 공유</button>
+    </div>
   </section>
 
   <!-- 이동 모드 툴바: 이동 모드일 때만 나타난다(하단 고정) -->
@@ -141,6 +150,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=110"></script>
+  <script src="app.js?v=114"></script>
 </body>
 </html>

@@ -326,15 +326,79 @@ body.locked .undo-ctl { opacity: .45; }
 
 /* ── 상단 컨트롤 ────────────────────────── */
 .controls {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 14px 12px;
+  margin-bottom: 16px;
+}
+.controls.collapsed { padding-bottom: 8px; }
+/* 접기 막대: [▾ 곡 설정  (접혔을 때) 한 줄 요약] ……… [🔗 공유] */
+.controls-bar { display: flex; align-items: center; gap: 8px; }
+.controls-toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  background: transparent;
+  border-color: transparent;
+  padding: 4px 6px;
+}
+.controls-toggle:hover { border-color: var(--line); }
+/* 글자(▾)는 글꼴마다 크기가 들쭉날쭉해 테두리로 그린 화살표: 펼침 v, 접힘 > */
+.ct-chev {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 4px 3px 3px;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(45deg);
+  transition: transform .15s;
+}
+.controls.collapsed .ct-chev { transform: rotate(-45deg); margin-bottom: 0; }
+.ct-title { font-weight: 600; white-space: nowrap; }
+.ct-summary { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.controls:not(.collapsed) .ct-summary { display: none; }
+.controls-body {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 12px;
-  background: var(--panel);
-  border: 1px solid var(--line);
+  margin-top: 8px;
+}
+.controls.collapsed .controls-body { display: none; }
+
+/* 트랙 목록 맨 아래 '＋ 트랙 추가' — 점선 자리 표시(다음 트랙이 들어올 곳) */
+.add-track-bottom {
+  width: 100%;
+  padding: 12px;
+  background: transparent;
+  border: 1px dashed var(--line);
   border-radius: 10px;
-  padding: 12px 14px;
-  margin-bottom: 16px;
+  color: var(--muted);
+}
+.add-track-bottom:hover { color: var(--text); border-color: var(--accent); }
+body.locked .add-track-bottom { pointer-events: none; opacity: .45; }
+
+/* 단축키 도움말 표 */
+.keys-table { width: 100%; border-collapse: collapse; margin-bottom: 6px; font-size: 13px; }
+.keys-table td { padding: 6px 4px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.keys-table td:first-child { width: 46%; color: var(--text); }
+.keys-table td:last-child { color: var(--muted); }
+kbd {
+  display: inline-block;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: 6px;
+  background: var(--panel2);
+  font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--text);
+  white-space: nowrap; /* 'Ctrl + Z' 한 조합은 쪼개지지 않게(조합 사이에서만 줄바꿈) */
+  margin: 1px 0;
 }
 .controls label {
   display: flex;
