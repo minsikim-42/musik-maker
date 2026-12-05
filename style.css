@@ -95,6 +95,8 @@ body.locked .cell { touch-action: pan-x pan-y !important; } /* 잠금 땐 노트
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.tl-follow { flex: 0 0 auto; padding: 4px 10px; font-size: 12px; white-space: nowrap; color: var(--muted); }
+.tl-follow.active { color: var(--playhead); border-color: rgba(255, 209, 102, .55); }
 .timeline {
   position: relative;
   flex: 1;
@@ -529,6 +531,37 @@ button.primary { background: var(--accent); color: #0b1020; font-weight: 600; bo
   box-shadow: 6px 0 6px -4px rgba(0, 0, 0, .35); /* 고정 라벨과 격자 사이 살짝 그림자로 경계 */
 }
 .label-cell.sharp { color: #6b7180; }
+/* 마디 번호 눈금자 — 격자 첫 줄, 세로로 스크롤해도 위에 고정. 누르면 재생 위치 이동 */
+.ruler-corner, .ruler-cell {
+  position: sticky;
+  top: 0;
+  z-index: 4;                  /* 아래로 지나가는 칸(반칸 노트 z 2) 위 */
+  height: 18px;
+  background: var(--panel);
+  font-size: 10px;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.ruler-corner { left: 0; z-index: 5; }          /* 왼쪽 위 모서리: 가로·세로 모두 고정 */
+.ruler-cell {
+  cursor: pointer;
+  padding-left: 3px;
+  white-space: nowrap;
+  overflow: visible;
+  border-bottom: 1px solid var(--line);
+}
+.ruler-cell.bar { color: var(--text); font-weight: 700; box-shadow: inset 2px 0 0 #7b8398; }
+.ruler-cell.beat { box-shadow: inset 1px 0 0 #3d4250; }
+.ruler-cell:hover, .ruler-cell.hover { background: var(--panel2); }
+.ruler-cell.playhead { background: rgba(255, 209, 102, .45); color: #0b1020; }
+/* 마우스를 올린 칸의 줄 음 이름(FL 피아노롤처럼) */
+.grid .label-cell.hover { color: var(--text); background: var(--panel2); }
+@media (hover: hover) {
+  .cell:hover { outline: 1px solid rgba(255, 255, 255, .6); outline-offset: -1px; }
+}
 /* 음 이름을 눌러 소리 듣기 — 편집 잠금과 무관하게 항상 클릭 가능 */
 .label-cell.playable { cursor: pointer; }
 .label-cell.playable:hover { color: var(--text); background: var(--panel2); }

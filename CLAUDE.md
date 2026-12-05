@@ -76,14 +76,14 @@ git add -A && git commit -m "..." && git push
 | 트랙 만들기/추가 | `makeTrackObj` `addTrack` `duplicateTrack` `removeTrack` `moveTrack` `startTrackRename` `resizeAll` · `TRACK_COLORS` `leastUsedTrackColor` `trackColor` · `soloActive` `trackSilenced` | 트랙 생성/복제/삭제/순서/이름, 곡 길이·박자 변경 시 격자 리사이즈. **트랙 색**(8색, `track.color` 인덱스 → 렌더 때 트랙 요소에 `--on`/`--on-drum`/`--track-color`). **솔로**(`track.solo`, 저장 안 함): 하나라도 켜지면 솔로 트랙만 재생(`triggerTrack`이 `trackSilenced`로 거름, WAV는 전체 믹스) |
 | 팝업 메뉴 | `openPopMenu` `closePopMenu` | 트랙 `⋯` 메뉴 등 작은 메뉴(고정 위치, 바깥 누름·Esc·리사이즈·페이지 스크롤이면 닫힘). items=`[{label,action,disabled?,danger?} \| "-"]` |
 | 고스트 노트 | `ghostOn` `scheduleGhosts` `refreshGhosts` | 컨트롤 바 `👻 고스트`. **다른 멜로디 트랙의 음을 칸 가운데 옅은 보라 띠(`.cell.ghost`)로** 겹쳐 보임(드럼은 대상·출처 모두 제외). 칸별 '음 있는 멜로디 트랙 수'를 한 번 세고 (전체−자기)>0이면 고스트. `render` 끝·`markDirty`에서 rAF로 묶어 갱신, **바뀐 칸만** class 수정(`t._ghost` Set, 칸 요소가 새것이면 처음부터). CSS는 `background-image`로만 그려 조성·재생열 색(`background` 단축)과 공존. 뷰 설정이라 `localStorage`(`musik-maker.ghost`), 잠금과 무관 |
-| 화면 그리기 | `render` `renderTrack` `enableDragScroll` `enableCellTap` `noteAt` | 트랙 DOM. 헤더+격자. 탭=노트 찍기, 라벨 클릭=그 음 미리듣기 |
+| 화면 그리기 | `render` `renderTrack` `enableDragScroll` `enableCellTap` `noteAt` `setGridHover` | 트랙 DOM. 헤더+격자. 탭=노트 찍기, 라벨 클릭=그 음 미리듣기. **격자 첫 줄=마디 번호 눈금자**(`.ruler-cell`, `track.rulerEls`, sticky top — 누르면 `seekTo`). 마우스를 올린 칸의 줄 라벨·눈금 열을 `.hover`로(`track.labelEls`) |
 | 편집 모드 | `editMode` `setEditMode` (`body.locked`) | **시작은 잠금.** `✏️ 편집`을 켜야 노트·트랙 수정 가능(실수 편집 방지). 재생·스크롤·공유·저장·음소거는 잠금에도 허용 |
 | 가로·세로 줌 | `ZOOM_WIDTHS` `zoomW` `zoomStep` · `ZOOM_HEIGHTS` `zoomH` `zoomVStep` `splitOn` `SPLIT_MIN` | 칸 너비/높이 조절(뷰 상태). `zoomW>=SPLIT_MIN`이면 **반칸(32분음표) 넣기 활성**(`.zoomed`, 가운데 분할선) |
 | 조성(키·스케일) ★ | `SCALE_LIST` `scaleRoot` `scaleType` `setScale` `inScale` `snapRow` `scaleSnap` `updateScaleUI` | FL식 **스케일 하이라이트**: 멜로디 줄을 `.in-scale`(밝게)/`.off-scale`(어둡게)/`.root-row`(근음, 파랗게)로 칠함(조성 켜지면 `black-key` 대신). **🧲 스냅**(선택)=새 음 놓기·단일 노트 드래그 때 조성 밖 줄→가장 가까운 조성 줄(같은 거리면 낮은 음). 조성은 곡 내용(저장·공유 v8·JSON), 스냅은 편집 도구라 `localStorage`(`musik-maker.scaleSnap`). 선택이동(블록)엔 스냅 미적용 |
 | 코드 스탬프 ★ | `CHORD_MODES` `chordMode` `chordScaleSteps` `chordOffsets` `chordRows` | 컨트롤 바 `화음`(단음/3화음/7화음/파워/옥타브). **빈 칸 탭 한 번에 그 음(스냅 후)을 근음으로 화음을 통째로 찍음**(멜로디만, 반칸이면 화음 전체 반칸, `preview`에 행 배열로 동시 미리듣기). 조성 켜짐=**스케일 음을 한 칸씩 건너 쌓기**(다이어토닉: C장조 D→Dm, 화성단조 E→E). 5음계·블루스는 `SCALE_LIST.chordParent`(장/단조)에서 쌓음. 조성 끔·근음이 조성 밖=장3화음/속7화음. C6 위로 넘는 음은 한 옥타브 내려 자리바꿈. 편집 도구라 `localStorage`(`musik-maker.chordMode`). 노트 드래그·선택이동엔 미적용 |
 | 노트 이동 모드(선택이동) | `enterMoveMode` `exitMoveMode` `moveDown/Move/Up` `applyDragAt` `moveNudge` `finalizeSelection` `stampBlock` `selectAllInMove` `edgeTick` | 트랙별 `✥ 선택이동` — 사각 범위 선택 → 드래그/화살표 이동, 가장자리 자동 스크롤, 확인/취소. 밖으로 밀린 노트는 잘림. `mvHalf`로 1노트↔반박자 단위 |
 | 단일 노트 드래그 | (enableCellTap 안 `noteDrag*`) | 이동 모드 아니어도 **기존 노트를 눌러 드래그하면 그 노트만** 옮김(미리보기 `.note-target`) |
-| 재생 | `playFrom` `togglePlay` `pausePlayback` `rebuildSequence` `highlightColumn` `updateTimeline` `setPlayhead` `markPlayheadColumn` `showEditMarker` `markEditColumn` | `Transport`+`Sequence`로 스텝을 돌며 전 트랙 동시 울림. **재생/정지(=일시정지) 버튼 하나**(아래) |
+| 재생 | `playFrom` `togglePlay` `pausePlayback` `rebuildSequence` `highlightColumn` `updateTimeline` `setPlayhead` `markPlayheadColumn` `showEditMarker` `markEditColumn` `seekTo` `followPlayhead` | `Transport`+`Sequence`로 스텝을 돌며 전 트랙 동시 울림. **재생/정지(=일시정지) 버튼 하나**(아래). **📍 재생 따라가기**(타임라인 옆, 기본 켜짐, `musik-maker.follow`): 재생 칸이 격자 화면 밖이면 왼쪽 가까이로 '페이지 넘김'. 격자를 직접 휠/누르면 `FOLLOW_PAUSE_MS`(2초) 멈춤 |
 | 실행 취소/다시 실행 ★ | `undoHist` `historyTouch` `historyCommit` `historyReset` `historySnapshot` `historyApply` `historyUndo` `historyRedo` | **스냅샷 스택**(최대 100). 변경 지점에 코드를 심지 않고 `markDirty`→350ms 뒤 `historyCommit`이 현재 상태를 찍어 직전과 다르면 한 단계로 쌓음 → 모든 편집이 자동 기록, 슬라이더 드래그는 한 단계. **새 pointerdown이 대기 중 변경을 먼저 확정**(빠른 연속 탭도 각각 한 단계). 선택이동·노트 드래그 중엔 기록 보류. 스냅샷=`serialize()`−줌, 격자는 켜진 칸 번호 문자열(`histPackGrid`), 샘플 오디오는 `historyAudio`(id→dataURL)로 빼서 복사 안 함. 적용: 트랙 구성·소리·박자가 같으면 **격자만 교체(신스·재생 유지)**, 다르면 `deserialize`(줌·스크롤·재생 위치 유지). `openSession`마다 초기화. 잠금·선택이동 중엔 막음 |
 | 키보드 단축키 | `isTypingTarget` (document keydown) | **Space**=재생/정지 · **Ctrl/⌘+Z**=취소 · **Ctrl/⌘+Shift+Z / Ctrl+Y**=다시 · **Ctrl/⌘+S**=저장. 텍스트 입력·select·모달·드로어 열림이면 가로채지 않음. Space는 포커스된 버튼을 blur(두 번 토글 방지) |
 | 세션 저장소 | `serialize` `deserialize` `newSong` `openSession` `saveActive` `markDirty` `updateSaveButton` `deleteSession` `renameSession` | 곡=세션을 localStorage에. **수동 저장**(`markDirty`는 표시만, `저장` 버튼이 `saveActive`) |
@@ -133,7 +133,7 @@ git add -A && git commit -m "..." && git push
 
 ### 세션 (곡 하나)
 ```js
-{ id, name, updatedAt, data }   // localStorage: "musik-maker.sessions" 배열, 활성 id "musik-maker.activeId", "musik-maker.syncScroll", "musik-maker.scaleSnap", "musik-maker.chordMode", "musik-maker.ghost"
+{ id, name, updatedAt, data }   // localStorage: "musik-maker.sessions" 배열, 활성 id "musik-maker.activeId", "musik-maker.syncScroll", "musik-maker.scaleSnap", "musik-maker.chordMode", "musik-maker.ghost", "musik-maker.follow"
 ```
 `data` = 곡 내용(저장 대상, `serialize`):
 ```js

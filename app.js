@@ -874,7 +874,7 @@ function renderTrack(track) {
 
   wrap.appendChild(head);
 
-  track.cellEls = [];
+  track.cellEls = []; track.rulerEls = []; track.labelEls = []; track._hover = null;
   if (collapsed) return wrap; // 접힘: 헤더(이름·음원·음소거·순서)만, 격자는 그리지 않음
 
   const grid = document.createElement("div");
@@ -882,8 +882,31 @@ function renderTrack(track) {
   grid.style.gridTemplateColumns = `auto repeat(${steps}, ${zoomW}px)`; // 가로 줌: 칸 너비 고정 → 넘치면 가로 스크롤
   grid.style.setProperty("--cell-h", zoomH + "px"); // 세로 줌: 칸 높이
 
+  // 마디 번호 눈금자(GarageBand·FL·BeepBox) — 격자 맨 윗줄에 고정(sticky)돼 세로로 스크롤해도 보인다.
+  // 지금 몇 마디인지 바로 알 수 있고, 누르면 재생 위치를 그 칸으로 옮긴다(재생 중이면 거기서 이어 재생).
+  const corner = document.createElement("div");
+  corner.className = "ruler-corner";
+  grid.appendChild(corner);
+  track.rulerEls = [];
+  for (let c = 0; c < steps; c++) {
+    const rc = document.createElement("div");
+    const isBar = c % barCells() === 0;
+    rc.className = "ruler-cell" + (isBar ? " bar" : c % beatUnit === 0 ? " beat" : "");
+    if (isBar) rc.textContent = String(c / barCells() + 1);
+    rc.title = stepToPos(c) + " — 눌러서 재생 위치를 여기로";
+    rc._c = c;
+    grid.appendChild(rc);
+    track.rulerEls[c] = rc;
+  }
+  grid.addEventListener("click", (e) => {
+    const rc = e.target.closest(".ruler-cell");
+    if (!rc || grid._dragged) return; // 드래그 스크롤 끝의 click은 무시
+    seekTo(rc._c);
+  });
+
   // 조성이 켜지면 멜로디 줄은 '검은건반' 대신 '조성 안/밖'으로 구분한다(근음 줄은 강조).
   const useScale = track.type === "melody" && scaleOn();
+  track.labelEls = [];
   rows.forEach((rowName, r) => {
     const rowOff = useScale && !inScale(rowName);
     const rowRoot = useScale && isScaleRoot(rowName);
@@ -896,6 +919,7 @@ function renderTrack(track) {
     // 음 이름을 누르면 그 줄의 소리를 미리 듣는다(편집 잠금과 무관 — 수정이 아니라 소리 확인).
     label.addEventListener("click", async () => { await Tone.start(); preview(track, r); });
     grid.appendChild(label);
+    track.labelEls[r] = label;
 
     track.cellEls[r] = [];
     for (let c = 0; c < steps; c++) {
@@ -942,6 +966,17 @@ function renderTrack(track) {
   });
   enableDragScroll(box, grid, track); // 마우스 가로·세로 드래그 스크롤(grid._dragged로 클릭 취소)
   enableCellTap(grid, track); // 관대한 탭으로 음 찍기(살짝 움직이거나 오래 눌러도 인식)
+  // 마우스를 올린 칸의 음 이름·마디 눈금을 밝힌다(FL 피아노롤처럼 — 몇 번째 줄·칸인지 눈으로 따라가지 않게)
+  grid.addEventListener("pointerover", (e) => {
+    if (e.pointerType !== "mouse") return;
+    const cell = e.target.closest(".cell");
+    setGridHover(track, cell ? cell._r : -1, cell ? cell._c : -1);
+  });
+  grid.addEventListener("pointerleave", () => setGridHover(track, -1, -1));
+  // 사용자가 직접 격자를 움직이면 잠깐 '재생 따라가기'를 멈춘다(손으로 보는 곳을 빼앗지 않게)
+  const userTouch = () => { followPausedUntil = Date.now() + FOLLOW_PAUSE_MS; };
+  box.addEventListener("wheel", userTouch, { passive: true });
+  box.addEventListener("pointerdown", userTouch);
 
   const rowH = zoomH + 2; // 셀 높이 + 간격 2 (세로 줌 반영)
   const defTop = track.type === "melody" ? Math.max(0, MELODY_NOTES.indexOf(DEFAULT_TOP_NOTE) * rowH) : 0;
@@ -1592,6 +1627,65 @@ function stopSeqSafely() {
 function highlightColumn(col) {
   playheadStep = col;
   updateTimeline(); // 핸들 이동 + 노란 열 표시
+  followPlayhead(col);
+}
+
+// 눈금자 클릭: 재생 위치를 그 칸으로. 재생 중이면 거기서 바로 이어 재생(GarageBand 눈금자와 같은 동작).
+function seekTo(step) {
+  if (playing) playFrom(step);
+  else setPlayhead(step); // 일시정지 중이면 pausedStep과 달라져 다음 재생은 여기서 시작
+}
+
+// ── 재생 따라가기(GarageBand·FL의 자동 스크롤) ─────────────────
+// 재생 위치가 격자 화면 밖으로 나가면 그 칸이 왼쪽 가까이 오도록 '페이지 넘기듯' 옮긴다(매 칸 미세 스크롤보다 덜 어지럽다).
+// 사용자가 격자를 직접 스크롤·클릭하면 FOLLOW_PAUSE_MS 동안 멈춘다. 보기 설정이라 브라우저에 저장(기본 켜짐).
+const LS_FOLLOW = "musik-maker.follow";
+const FOLLOW_PAUSE_MS = 2000;
+let followOn = lsGet(LS_FOLLOW) !== "0";
+let followPausedUntil = 0;
+function followPlayhead(col) {
+  if (!followOn || !playing || Date.now() < followPausedUntil) return;
+  for (const t of tracks) {
+    const box = t._hscroll, cell = t.cellEls && t.cellEls[0] && t.cellEls[0][col];
+    if (!box || !cell || !box.isConnected) continue;
+    const br = box.getBoundingClientRect(), cr = cell.getBoundingClientRect();
+    const labelW = t.labelEls && t.labelEls[0] ? t.labelEls[0].getBoundingClientRect().width : 56; // 왼쪽 고정 음이름 칸
+    const viewL = br.left + labelW, viewR = br.right - 12;
+    if (cr.left >= viewL && cr.right <= viewR) continue; // 이미 보임
+    box.scrollLeft += cr.left - viewL - cr.width; // 재생 칸이 왼쪽에서 한 칸 들어온 자리에 오도록
+  }
+}
+const followBtn = document.getElementById("followBtn");
+function updateFollowUI() {
+  if (!followBtn) return;
+  followBtn.classList.toggle("active", followOn);
+  followBtn.setAttribute("aria-pressed", String(followOn));
+  followBtn.title = followOn ? "재생 따라가기 켜짐 — 재생 위치가 화면 밖으로 나가면 격자가 따라 넘어갑니다(누르면 끔)"
+    : "재생 따라가기 꺼짐 — 누르면 재생 위치를 따라 격자가 자동으로 넘어갑니다";
+}
+if (followBtn) followBtn.addEventListener("click", () => {
+  followOn = !followOn;
+  lsSet(LS_FOLLOW, followOn ? "1" : "0");
+  updateFollowUI();
+  followPausedUntil = 0;
+  if (followOn && playing) followPlayhead(playheadStep);
+  showToast(followOn ? "재생 따라가기 켜짐" : "재생 따라가기 꺼짐");
+});
+updateFollowUI();
+
+// 마우스를 올린 칸 → 그 줄 음 이름 + 그 열 눈금을 밝힌다(바뀐 것만 class 교체)
+function setGridHover(track, r, c) {
+  const prev = track._hover;
+  if (prev && prev.r === r && prev.c === c) return;
+  if (prev) {
+    if (track.labelEls && track.labelEls[prev.r]) track.labelEls[prev.r].classList.remove("hover");
+    if (track.rulerEls && track.rulerEls[prev.c]) track.rulerEls[prev.c].classList.remove("hover");
+  }
+  track._hover = r >= 0 ? { r, c } : null;
+  if (r >= 0) {
+    if (track.labelEls && track.labelEls[r]) track.labelEls[r].classList.add("hover");
+    if (track.rulerEls && track.rulerEls[c]) track.rulerEls[c].classList.add("hover");
+  }
 }
 
 // ── 재생 위치(플레이헤드) + 타임라인 ────────────────────────────
@@ -1638,6 +1732,10 @@ function markPlayheadColumn() {
   const col = playheadStep;
   for (const t of tracks) {
     if (!t.cellEls) continue;
+    if (t.rulerEls) { // 눈금자에도 재생 위치 표시
+      if (prevPlayheadCol >= 0 && t.rulerEls[prevPlayheadCol]) t.rulerEls[prevPlayheadCol].classList.remove("playhead");
+      if (t.rulerEls[col]) t.rulerEls[col].classList.add("playhead");
+    }
     for (let r = 0; r < t.cellEls.length; r++) {
       if (prevPlayheadCol >= 0 && t.cellEls[r][prevPlayheadCol]) t.cellEls[r][prevPlayheadCol].classList.remove("playhead-col");
       if (t.cellEls[r][col]) t.cellEls[r][col].classList.add("playhead-col");
