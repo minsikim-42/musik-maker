@@ -82,6 +82,8 @@ git add -A && git commit -m "..." && git push
 | 노트 이동 모드(선택이동) | `enterMoveMode` `exitMoveMode` `moveDown/Move/Up` `applyDragAt` `moveNudge` `finalizeSelection` `stampBlock` `selectAllInMove` `edgeTick` | 트랙별 `✥ 선택이동` — 사각 범위 선택 → 드래그/화살표 이동, 가장자리 자동 스크롤, 확인/취소. 밖으로 밀린 노트는 잘림. `mvHalf`로 1노트↔반박자 단위 |
 | 단일 노트 드래그 | (enableCellTap 안 `noteDrag*`) | 이동 모드 아니어도 **기존 노트를 눌러 드래그하면 그 노트만** 옮김(미리보기 `.note-target`) |
 | 재생 | `playFrom` `togglePlay` `pausePlayback` `rebuildSequence` `highlightColumn` `updateTimeline` `setPlayhead` `markPlayheadColumn` `showEditMarker` `markEditColumn` | `Transport`+`Sequence`로 스텝을 돌며 전 트랙 동시 울림. **재생/정지(=일시정지) 버튼 하나**(아래) |
+| 실행 취소/다시 실행 ★ | `undoHist` `historyTouch` `historyCommit` `historyReset` `historySnapshot` `historyApply` `historyUndo` `historyRedo` | **스냅샷 스택**(최대 100). 변경 지점에 코드를 심지 않고 `markDirty`→350ms 뒤 `historyCommit`이 현재 상태를 찍어 직전과 다르면 한 단계로 쌓음 → 모든 편집이 자동 기록, 슬라이더 드래그는 한 단계. **새 pointerdown이 대기 중 변경을 먼저 확정**(빠른 연속 탭도 각각 한 단계). 선택이동·노트 드래그 중엔 기록 보류. 스냅샷=`serialize()`−줌, 격자는 켜진 칸 번호 문자열(`histPackGrid`), 샘플 오디오는 `historyAudio`(id→dataURL)로 빼서 복사 안 함. 적용: 트랙 구성·소리·박자가 같으면 **격자만 교체(신스·재생 유지)**, 다르면 `deserialize`(줌·스크롤·재생 위치 유지). `openSession`마다 초기화. 잠금·선택이동 중엔 막음 |
+| 키보드 단축키 | `isTypingTarget` (document keydown) | **Space**=재생/정지 · **Ctrl/⌘+Z**=취소 · **Ctrl/⌘+Shift+Z / Ctrl+Y**=다시 · **Ctrl/⌘+S**=저장. 텍스트 입력·select·모달·드로어 열림이면 가로채지 않음. Space는 포커스된 버튼을 blur(두 번 토글 방지) |
 | 세션 저장소 | `serialize` `deserialize` `newSong` `openSession` `saveActive` `markDirty` `updateSaveButton` `deleteSession` `renameSession` | 곡=세션을 localStorage에. **수동 저장**(`markDirty`는 표시만, `저장` 버튼이 `saveActive`) |
 | 컨트롤 배선 | `setBpm` `changeBars` `setBeatUnit` `setBarBeats` `syncTracksHorizontally` | 재생/템포/박자(박·마디)/트랙추가/공유/🔒트랙고정/줌. **곡 길이(마디)는 격자 오른쪽 끝 ＋/－** (`changeBars`) |
 | 드로어+메뉴 | `MENU` `openDrawer` `showToast` | 왼쪽 "내 곡" 목록 + 기능 메뉴 |
@@ -258,6 +260,9 @@ git add -A && git commit -m "..." && git push
 - **`Start time must be strictly greater`가 localhost 로드에서 몇 개 뜰 수 있으나** 배포/실사용엔 안 나는 Tone 초기화 경합(무해). 컨텍스트 켜질 때 `RangeError`(-6.8e-13) 1~2개도 무해. **배포본 콘솔로 판별.**
 - **숨은 탭에선 `Tone.Draw`(RAF)가 스로틀** — playhead가 안 움직여도 재생은 됨. 상태는 `Tone.Transport.state`로 본다.
 - **상태 변수 이름이 기존 함수와 겹치지 않게.** 이동 모드 상태는 트랙 재정렬 함수 `moveTrack()`과 겹쳐 `mvTrack`으로 뒀다(SyntaxError "already declared" 겪음).
+  **함수 선언끼리는 에러 없이 뒤의 것이 이긴다** — 실행 취소용 `packGrid`가 공유 코덱의 `packGrid(bytes, grid)`에 덮여 곡 열기가 깨진 적 있음(`histPackGrid`로 개명). 새 전역 이름은 먼저 `grep`.
+  **브라우저 전역(`history`·`location`·`name`·`status` 등)도 피할 것** — `const history`는 `window.history`를 가려 `importFromHash`의 `history.replaceState`가 깨진다(그래서 `undoHist`).
+- **`seq.stop()`은 `stopSeqSafely()`로.** 일시정지 뒤 `Transport.stop()` 직후 `seq.stop()`이 Tone 부동소수 오차(-1e-12)로 `RangeError`를 던져 곡 열기(`deserialize`, `loading`이 true로 남음)·재생(`playFrom`)이 끊겼다. 곧 `rebuildSequence`가 갈아 끼우므로 삼켜도 무해.
 - **드로어 열기 버튼은 창이 아니라 햄버거에.** 공유·소리·악보는 **같은 `#modal` 재사용**(각 open이 `modalBody` 교체).
 
 ---
@@ -270,8 +275,8 @@ git add -A && git commit -m "..." && git push
 - [x] **박자 n×m(박자선·마디선)** · **편집 모드(잠금)** · **노트 이동 모드(선택이동) + 단일 노트 드래그** · **재생/정지=일시정지** · 수동 저장 · **JSON 내보내기/불러오기(AI용, 드롭 리포트+dry-run 검증)** · **MIDI 내보내기/불러오기(표준 SMF)**
 - [x] **레트로/칩튠 팩**(`pulse` 파형+듀티, `delay`(에코) FX, 프리셋 5종) · **AI 프로그램 API**(`musikMakerInfo` 발견 + `renderActiveSongStats` 귀 없는 수치 검증) · **AI용 스펙/예제 파일**(`AGENTS.md`·`schema/`·`examples/`)
 - [x] **조성(키·스케일) 하이라이트 + 🧲 스냅**(FL·Song Maker 참고, 공유 v8·JSON `key`/`scale`)
-- [x] **코드 스탬프**(클릭 한 번에 조성 맞춤 화음)
-- [ ] (다음 후보 — 타 앱 비교 분석 결과) Undo/Redo+단축키 · 고스트 노트(다른 트랙 음 흐리게) · 노트 길이 · 패턴+배치(BeepBox식) · Web MIDI 키보드 입력 · JSON `chords`→자동 반주
+- [x] **코드 스탬프**(클릭 한 번에 조성 맞춤 화음) · **실행 취소/다시 실행 + 키보드 단축키**(Space·Ctrl/⌘+Z·Shift+Z·Y·S)
+- [ ] (다음 후보 — 타 앱 비교 분석 결과) 고스트 노트(다른 트랙 음 흐리게) · 노트 길이 · 패턴+배치(BeepBox식) · Web MIDI 키보드 입력 · JSON `chords`→자동 반주
 - [ ] ⚙️ 환경설정(왼쪽 메뉴 잠금 표시) · (더 크게) 기기 간 진짜 동기화 = 서버/계정 필요 · 멀티샘플 · 정식 오선지(음표 길이·쉼표·빔)
 - [ ] (알아둘 한계) **확장 신스 파라미터(필터·이펙트·모듈레이션·`pulseWidth`·`delay`·디튠)·줌은 공유 코덱에 안 담김** — 세션·JSON엔 온전. 링크에 담으려면 코덱 버전 올려야(wave는 append라 이미 담김)
 

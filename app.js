@@ -1444,6 +1444,13 @@ function rebuildSequence() {
   );
   if (Tone.Transport.state === "started") seq.start(0);
 }
+// Tone 14.8: 일시정지 뒤 Transport.stop() 직후 seq.stop()이 -1e-12 같은 부동소수 오차로 RangeError를 던질 때가 있다.
+// 그러면 곡 열기(deserialize)·재생(playFrom)이 중간에 끊긴다(loading이 true로 남는 등). 바로 뒤 rebuildSequence가
+// 시퀀스를 버리고 새로 만드므로 여기서의 실패는 무해 → 삼킨다.
+function stopSeqSafely() {
+  if (!seq) return;
+  try { seq.stop(); } catch (e) { /* 무해: 곧 새 시퀀스로 교체됨 */ }
+}
 
 // 재생 중 매 스텝(Tone.Draw로 화면 타이밍에 맞춰) 호출 — 현재 위치를 플레이헤드로 옮긴다.
 function highlightColumn(col) {
@@ -1602,7 +1609,7 @@ function serialize() {
 function deserialize(data) {
   loading = true;
   Tone.Transport.stop();
-  if (seq) seq.stop();
+  stopSeqSafely();
   clearTracks();
 
   // 소리 라이브러리 먼저 복원(트랙이 참조하므로). 누락 필드는 기본값으로 채운다.
@@ -1667,6 +1674,7 @@ function markDirty() {
   if (loading) return;
   dirty = true;
   updateSaveButton();
+  historyTouch(); // 실행 취소 기록(잠깐 뒤에 한 번에 — 슬라이더 드래그 같은 연속 변경은 한 단계로 묶임)
 }
 function saveActive() {
   const s = activeSession();
@@ -1716,6 +1724,165 @@ function guardUnsaved() {
 // 창을 닫거나 새로고침할 때 저장 안 된 변경이 있으면 브라우저 기본 경고를 띄운다.
 window.addEventListener("beforeunload", (e) => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
 
+// ══════════════════════════════════════════════════════════════
+//  실행 취소/다시 실행(Undo/Redo) — 곡 내용 스냅샷 스택. 곡을 열 때마다 새로 시작(곡별 기록 아님).
+//  변경 지점마다 코드를 심는 대신 markDirty → (HISTORY_MS 뒤) 현재 상태를 찍어 직전과 다르면 한 단계로 쌓는다.
+//  → 모든 편집(노트·트랙·소리·박자·조성)이 자동으로 기록되고, 연속 변경(슬라이더·드래그)은 한 단계로 묶인다.
+// ══════════════════════════════════════════════════════════════
+const HISTORY_MAX = 100;
+const HISTORY_MS = 350;
+const undoHist = { past: [], future: [], cur: null, timer: null };
+const historyAudio = new Map(); // 샘플 소리 id → 오디오 data URL(최대 1.5MB) — 스냅샷마다 복사하지 않으려고 따로 보관
+// 격자는 '켜진 칸 번호' 문자열로 압축(빈 줄은 "") — 긴 곡 × 100단계도 메모리를 적게 쓰게.
+function histPackGrid(g) {
+  return (g || []).map((row) => { let s = ""; for (let i = 0; i < row.length; i++) if (row[i]) s += (s ? "," : "") + i; return s; });
+}
+function histUnpackGrid(rows, len) {
+  return (rows || []).map((s) => { const a = new Array(len).fill(false); if (s) for (const i of s.split(",")) a[+i] = true; return a; });
+}
+// 줌은 뷰 상태라 기록하지 않는다(실행 취소가 화면 확대를 되돌리면 혼란스러움).
+function historySnapshot() {
+  const d = serialize();
+  delete d.zoom; delete d.zoomV;
+  d.sounds = d.sounds.map((s) => {
+    if (!s.audio) return s;
+    historyAudio.set(s.id, s.audio);
+    return { ...s, audio: "@" + s.id };
+  });
+  d.tracks = d.tracks.map((t) => ({ ...t, len: t.grid[0] ? t.grid[0].length : 0, grid: histPackGrid(t.grid), half: histPackGrid(t.half) }));
+  return JSON.stringify(d);
+}
+function historyCommit() {
+  if (undoHist.timer) { clearTimeout(undoHist.timer); undoHist.timer = null; }
+  if (undoHist.cur == null) return;
+  // 선택이동·노트 드래그 중엔 중간 상태라 기록하지 않고, 끝난 뒤로 미룬다.
+  if (moveMode || noteDrag) { historyTouch(); return; }
+  const snap = historySnapshot();
+  if (snap === undoHist.cur) { updateHistoryButtons(); return; } // 결과적으로 바뀐 게 없음(예: 이동 취소)
+  undoHist.past.push(undoHist.cur);
+  if (undoHist.past.length > HISTORY_MAX) undoHist.past.shift();
+  undoHist.cur = snap;
+  undoHist.future = [];
+  updateHistoryButtons();
+}
+function historyTouch() {
+  if (undoHist.cur == null) return;
+  if (undoHist.timer) clearTimeout(undoHist.timer);
+  undoHist.timer = setTimeout(historyCommit, HISTORY_MS);
+  updateHistoryButtons(); // 기록 대기 중에도 ↶는 바로 누를 수 있게
+}
+function historyReset() { // 곡을 연 직후의 상태를 기준점으로
+  if (undoHist.timer) { clearTimeout(undoHist.timer); undoHist.timer = null; }
+  undoHist.past = []; undoHist.future = [];
+  undoHist.cur = historySnapshot();
+  updateHistoryButtons();
+}
+function historyData(snap) {
+  const d = JSON.parse(snap);
+  d.sounds = (d.sounds || []).map((s) =>
+    typeof s.audio === "string" && s.audio.startsWith("@") ? { ...s, audio: historyAudio.get(s.audio.slice(1)) || "" } : s);
+  d.tracks = (d.tracks || []).map((t) => ({ ...t, grid: histUnpackGrid(t.grid, t.len), half: histUnpackGrid(t.half, t.len) }));
+  return d;
+}
+// 스냅샷 적용. 트랙 구성·소리·박자가 같으면(대부분의 노트 편집) 격자만 갈아 끼워 재생·신스를 그대로 둔다.
+// 다르면(트랙 추가/삭제·악기·잔향·소리·박자 변경) 곡을 다시 짓되 줌·스크롤·재생 위치는 유지.
+function historyApply(fromSnap, toSnap) {
+  const from = JSON.parse(fromSnap), to = JSON.parse(toSnap);
+  const d = historyData(toSnap);
+  const sameShape = from.bars === to.bars && from.beatUnit === to.beatUnit && from.barBeats === to.barBeats &&
+    JSON.stringify(from.sounds) === JSON.stringify(to.sounds) &&
+    from.tracks.length === to.tracks.length && tracks.length === to.tracks.length &&
+    to.tracks.every((t, i) => t.type === from.tracks[i].type && t.instrument === from.tracks[i].instrument && t.reverb === from.tracks[i].reverb);
+  if (sameShape) {
+    tracks.forEach((t, i) => {
+      const td = d.tracks[i];
+      t.grid = td.grid; t.half = td.half;
+      t.name = td.name; t.muted = !!td.muted; t.collapsed = !!td.collapsed;
+      setTrackVolume(t, td.volume ?? 0);
+    });
+    setBpm(d.bpm || 120, { silent: true });
+    scaleRoot = d.scaleRoot || 0;
+    scaleType = SCALE_LIST.some((s) => s.id === d.scaleType) ? d.scaleType : "none";
+    updateScaleUI();
+    render();
+  } else {
+    const keep = tracks.map((t) => [t._scrollTop, t._scrollLeft]);
+    const ph = playheadStep;
+    d.zoom = zoomIdx; d.zoomV = zoomHIdx;
+    deserialize(d);
+    tracks.forEach((t, i) => {
+      if (!keep[i]) return;
+      [t._scrollTop, t._scrollLeft] = keep[i];
+      if (t._hscroll) { if (keep[i][0] != null) t._hscroll.scrollTop = keep[i][0]; if (keep[i][1] != null) t._hscroll.scrollLeft = keep[i][1]; }
+    });
+    playheadStep = Math.min(ph, steps - 1); updateTimeline(); updateTransportButtons();
+  }
+  dirty = true; updateSaveButton(); // 되돌린 결과도 '저장 안 된 변경'(저장본과 같아졌더라도 안전하게 저장 유도)
+}
+function canHistoryEdit() {
+  if (!editMode) { hintLocked(); return false; }
+  if (moveMode) { showToast("선택이동 중에는 실행 취소할 수 없어요 — 먼저 ✓확인 또는 ✕취소"); return false; }
+  return true;
+}
+function historyUndo() {
+  if (!canHistoryEdit()) return;
+  historyCommit(); // 아직 기록 대기 중인 변경부터 확정(바로 그 변경을 되돌리도록)
+  if (!undoHist.past.length) { showToast("더 되돌릴 변경이 없어요"); return; }
+  const prev = undoHist.past.pop();
+  undoHist.future.push(undoHist.cur);
+  historyApply(undoHist.cur, prev);
+  undoHist.cur = prev;
+  updateHistoryButtons();
+  showToast(`↶ 실행 취소${undoHist.past.length ? "" : " (처음 상태)"}`);
+}
+function historyRedo() {
+  if (!canHistoryEdit()) return;
+  historyCommit(); // 새 변경이 있으면 다시 실행할 미래가 사라진다(일반 편집기와 같은 규칙)
+  if (!undoHist.future.length) { showToast("다시 실행할 변경이 없어요"); return; }
+  const next = undoHist.future.pop();
+  undoHist.past.push(undoHist.cur);
+  historyApply(undoHist.cur, next);
+  undoHist.cur = next;
+  updateHistoryButtons();
+  showToast("↷ 다시 실행");
+}
+const undoBtn = document.getElementById("undoBtn");
+const redoBtn = document.getElementById("redoBtn");
+function updateHistoryButtons() {
+  if (undoBtn) undoBtn.disabled = !undoHist.past.length && !undoHist.timer;
+  if (redoBtn) redoBtn.disabled = !undoHist.future.length;
+}
+// 새 조작(누름)이 시작되면 대기 중인 변경을 먼저 확정 → 빠르게 연달아 찍은 음도 각각 한 단계가 된다.
+// (슬라이더를 끄는 동안의 연속 변경은 누름 한 번 안이라 계속 한 단계로 묶인다.)
+document.addEventListener("pointerdown", () => { if (undoHist.timer) historyCommit(); }, true);
+if (undoBtn) undoBtn.addEventListener("click", historyUndo);
+if (redoBtn) redoBtn.addEventListener("click", historyRedo);
+
+// ── 키보드 단축키 ────────────────────────────────────────────
+// Space=재생/정지 · Ctrl/⌘+Z=실행 취소 · Ctrl/⌘+Shift+Z 또는 Ctrl+Y=다시 실행 · Ctrl/⌘+S=저장.
+// 글자 입력 중(텍스트 칸·선택 상자)이나 팝업·드로어가 열려 있을 땐 가로채지 않는다(입력칸 자체 실행 취소 등을 살림).
+function isTypingTarget(el) {
+  if (!el) return false;
+  if (el.isContentEditable || el.tagName === "TEXTAREA" || el.tagName === "SELECT") return true;
+  return el.tagName === "INPUT" && !["range", "checkbox", "radio", "button"].includes(el.type);
+}
+document.addEventListener("keydown", (e) => {
+  if (isTypingTarget(e.target)) return;
+  if (!modal.hidden || drawer.classList.contains("open")) return;
+  const mod = e.ctrlKey || e.metaKey;
+  const k = (e.key || "").toLowerCase();
+  if (mod && !e.altKey && k === "z") { e.preventDefault(); if (e.shiftKey) historyRedo(); else historyUndo(); return; }
+  if (mod && !e.altKey && !e.shiftKey && k === "y") { e.preventDefault(); historyRedo(); return; }
+  if (mod && !e.altKey && !e.shiftKey && k === "s") { e.preventDefault(); if (saveBtn) saveBtn.click(); return; }
+  if (!mod && !e.altKey && e.code === "Space") {
+    e.preventDefault(); // 페이지 스크롤 방지
+    if (e.repeat) return;
+    // 포커스된 버튼이 Space로 '눌리지' 않게(방금 누른 재생 버튼이면 두 번 토글됨) 포커스를 뺀다.
+    if (document.activeElement && document.activeElement.tagName === "BUTTON") document.activeElement.blur();
+    togglePlay();
+  }
+});
+
 function openSession(id) {
   const s = sessions.find((x) => x.id === id);
   if (!s) return;
@@ -1724,6 +1891,7 @@ function openSession(id) {
   activeId = id;
   lsSet(LS_ACTIVE, id);
   deserialize(s.data);
+  historyReset(); // 실행 취소 기록은 곡마다 새로(다른 곡의 상태로 되돌아가지 않게)
   hasLoaded = true;
   songNameEl.textContent = s.name;
   renderSessionList();
@@ -1932,7 +2100,7 @@ async function playFrom(fromStep) {
   await Tone.start();
   Tone.Transport.bpm.value = Number(bpm.value);
   Tone.Transport.stop();
-  if (seq) seq.stop();
+  stopSeqSafely();
   rebuildSequence();
   const N = Math.max(0, Math.min(steps - 1, Math.round(fromStep)));
   setPlayhead(N);

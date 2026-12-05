@@ -152,6 +152,11 @@ body.locked .cell { touch-action: pan-x pan-y !important; } /* 잠금 땐 노트
 .zoom-lbl { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .zoom-ctl button { padding: 5px 8px; font-size: 14px; }
 .zoom-ctl button:disabled { opacity: .35; cursor: default; }
+/* 실행 취소/다시 실행 — 잠금 땐 흐리게만(누르면 '편집모드 비활성화' 안내가 뜨도록 클릭은 살린다) */
+.undo-ctl { display: inline-flex; gap: 4px; flex: 0 0 auto; }
+.undo-ctl button { padding: 6px 10px; font-size: 16px; line-height: 1; }
+.undo-ctl button:disabled { opacity: .35; cursor: default; }
+body.locked .undo-ctl { opacity: .45; }
 
 /* ── 신디사이저: 악기 프리셋 버튼 ── */
 .preset-grid {
